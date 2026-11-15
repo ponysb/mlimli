@@ -219,7 +219,7 @@ async function main() {
 
   try {
     const settings = publicSettings();
-    if (settings.protocols.map((x) => x.id).join(',') !== 'openai-chat,openai-responses,anthropic') throw new Error('protocol catalog');
+    if (settings.protocols.map((x) => x.id).join(',') !== 'openai-chat,openai-responses,anthropic,gemini') throw new Error('protocol catalog');
     if (settings.providers.length !== 2 || settings.providers[0].id !== 'mli-managed' || settings.models.length !== 1) throw new Error('legacy migration');
     const sse = (frames) => new Response(frames.map((x) => `data: ${JSON.stringify(x)}\n\n`).join(''), { status: 200 });
     const collect = async (iter) => { const rows = []; for await (const item of iter) rows.push(item); return rows; };

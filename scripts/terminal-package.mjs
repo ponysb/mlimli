@@ -27,6 +27,8 @@ function copyTree(source, target, packageRoot = true) {
 export function copyTerminalDependencies(destination, root = ROOT, { packages } = {}) {
   const copied = new Map();
   const installed = new Map();
+  // Reserve top-level runtime packages before placing conflicting transitive versions.
+  const pending = [];
   function visit(name, from, parentTarget = destination) {
     const require = createRequire(path.join(from, 'package.json'));
     let directory;
@@ -62,16 +64,18 @@ export function copyTerminalDependencies(destination, root = ROOT, { packages } 
     installed.set(target, manifest.version);
     if (!copied.has(name)) copied.set(name, manifest.version);
     copyTree(directory, target);
-    for (const dependency of Object.keys(manifest.dependencies || {})) visit(dependency, directory, target);
+    for (const dependency of Object.keys(manifest.dependencies || {})) pending.push(() => visit(dependency, directory, target));
     for (const dependency of Object.keys(manifest.peerDependencies || {})) {
-      if (!manifest.peerDependenciesMeta?.[dependency]?.optional) visit(dependency, directory, target);
+      if (!manifest.peerDependenciesMeta?.[dependency]?.optional) pending.push(() => visit(dependency, directory, target));
     }
   }
   if (packages) {
     for (const name of packages) visit(name, root);
+    for (const next of pending) next();
     return Object.fromEntries(copied);
   }
   for (const name of runtimeDependencyPackages(root)) visit(name, root);
+  for (const next of pending) next();
   return Object.fromEntries(copied);
 }
 

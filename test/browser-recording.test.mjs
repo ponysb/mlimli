@@ -2,6 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BrowserRecording, captureErrorMessage, requestUserMedia } from '../react/src/browser-recording.mjs';
 
+test('meeting pause flushes existing audio and media, suspends capture and resumes the same recorder', async () => {
+  const browser = new BrowserRecording({ mode: 'screen' }), events = new EventTarget(), calls = [];
+  browser.pausePcm = async () => calls.push('flush-pcm');
+  browser.beginPcm = async () => calls.push('begin-pcm');
+  browser.context = { suspend: async () => calls.push('suspend'), resume: async () => calls.push('resume') };
+  browser.recorder = {
+    state: 'recording', requestData() { calls.push('media'); },
+    pause() { this.state = 'paused'; events.dispatchEvent(new Event('pause')); },
+    resume() { this.state = 'recording'; calls.push('recorder-resume'); },
+    addEventListener: (...args) => events.addEventListener(...args), removeEventListener: (...args) => events.removeEventListener(...args),
+  };
+  await browser.pause(); await browser.pause();
+  assert.deepEqual(calls, ['flush-pcm', 'media', 'suspend']);
+  assert.equal(browser.stopped, false);
+  await browser.resume(); await browser.resume();
+  assert.equal(browser.recorder.state, 'recording');
+  assert.deepEqual(calls.slice(3), ['resume', 'begin-pcm', 'recorder-resume']);
+});
+
 test('a camera stream arriving after startup timeout is stopped', async context => {
   let deliver, stopped = false;
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

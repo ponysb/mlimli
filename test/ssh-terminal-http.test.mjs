@@ -64,6 +64,8 @@ test('SSH HTTP APIs accept only direct loopback requests and reject forged or cr
   assert.equal(disconnectedSystem.status, 409);
   const crossSiteSystem = await request(`/api/ssh/connections/${connectionId}/desktop/system`, { method: 'POST', body: { area: 'services' }, headers: { origin: 'https://attacker.example' } });
   assert.equal(crossSiteSystem.status, 403);
+  assert.equal((await request(`/api/ssh/connections/${connectionId}/desktop/upload?path=%2Ftmp%2Ftest`, { method: 'POST', body: {}, headers: { 'x-upload-size': '0' } })).status, 409);
+  assert.equal((await request(`/api/ssh/connections/${connectionId}/desktop/upload?path=%2Ftmp%2Ftest`, { method: 'POST', body: {}, headers: { origin: 'https://attacker.example', 'x-upload-size': '0' } })).status, 403);
   const disconnectedOperation = await request(`/api/ssh/connections/${connectionId}/desktop/operation`, { method: 'POST', body: { action: 'mkdir', path: '/tmp/test' } });
   assert.equal(disconnectedOperation.status, 409);
   const crossSiteOperation = await request(`/api/ssh/connections/${connectionId}/desktop/operation`, { method: 'POST', body: { action: 'mkdir', path: '/tmp/test' }, headers: { origin: 'https://attacker.example' } });
@@ -75,6 +77,12 @@ test('SSH HTTP APIs accept only direct loopback requests and reject forged or cr
   });
   assert.equal(remoteMutation.status, 403);
 
+  assert.equal((await request('/api/ssh/tunnels')).status,200);
+  assert.equal((await request('/api/ssh/tunnels',{headers:{origin:'https://attacker.example'}})).status,403);
+  assert.equal((await request('/api/ssh/tunnels',{method:'POST',body:{type:'D',connectionId,listenPort:0},headers:{origin:'https://attacker.example'}})).status,403);
+  const disconnectedTunnel=await request('/api/ssh/tunnels',{method:'POST',body:{type:'D',connectionId,listenPort:0}});
+  assert.equal(disconnectedTunnel.status,400);
+  assert.match(disconnectedTunnel.value.error,/尚未连接/);
   const forgedHost = { headers: { host: 'localhost' }, socket: { remoteAddress: '192.0.2.8' } };
   assert.equal(isLocalApiRequest(forgedHost), false);
   assert.equal(isLocalApiRequest({ headers: { host: base.host, origin: 'https://attacker.example' }, socket: { remoteAddress: '127.0.0.1' } }), false);

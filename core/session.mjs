@@ -22,20 +22,7 @@ const indexFile = (directory = sessionsDir()) => path.join(directory, 'index.jso
 const attachmentDir = (id, directory = sessionsDir()) => path.join(directory, `${id}-attachments`);
 const MEDIA_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime', 'audio/mpeg', 'audio/wav', 'audio/ogg']);
 const MEDIA_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif', 'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov', 'audio/mpeg': '.mp3', 'audio/wav': '.wav', 'audio/ogg': '.ogg' };
-const IMAGE_CONTEXT_TOKENS = 800;
-
-function estimateMessageTokens(messages = []) {
-  let tokens = 0;
-  for (const message of messages) {
-    tokens += 8;
-    if (Array.isArray(message.content)) {
-      for (const part of message.content) tokens += part?.type === 'image' ? IMAGE_CONTEXT_TOKENS : Math.ceil(String(part?.text || part?.fallbackText || '').length / 4);
-    } else if (message.content != null) tokens += Math.ceil(String(message.content).length / 4);
-    if (message.text) tokens += Math.ceil(String(message.text).length / 4);
-    if (message.toolCalls?.length) tokens += Math.ceil(JSON.stringify(message.toolCalls).length / 4);
-  }
-  return tokens;
-}
+import { estimateMessagesTokens as estimateMessageTokens } from './context-budget.mjs';
 
 function completeToolReplies(messages) {
   const result = [];
@@ -540,7 +527,7 @@ export class Session {
     if (summary) replay.unshift(summary);
     if (!contextWindow) return replay;
 
-    const limit = Math.max(2000, Math.floor(Number(contextWindow) * 0.85));
+    const limit = Math.max(0, Math.floor(Number(contextWindow) * 0.85));
     const estimate = estimateMessageTokens;
     if (estimate(replay) <= limit) return replay;
     if (this.chain().findLast(entry => entry.type === 'compaction')?.formatVersion === 2) throw Object.assign(new Error('受保护上下文超过窗口，不能静默丢弃原始要求或证据'), { code: 'CONTEXT_COMPACTION_FAILED' });
@@ -553,7 +540,10 @@ export class Session {
       while (start > 0 && tail[start].role !== 'user') start -= 1;
       const group = tail.slice(start, index + 1);
       const groupTokens = estimate(group);
-      if (selected.length && used + groupTokens > limit) break;
+      if (used + groupTokens > limit) {
+        if (!selected.length) throw Object.assign(new Error('最新消息组超过上下文预算；原始历史已保留，请缩小资料或调整模型窗口。'), { code: 'CONTEXT_COMPACTION_FAILED' });
+        break;
+      }
       selected.unshift(...group);
       used += groupTokens;
       index = start - 1;

@@ -62,6 +62,10 @@ export async function initializeRuntime(options = {}) {
   }
   for (const { session, group } of (cloud ? [] : agentManager.recover(getWorkspaceRoot(), cfg))) {
     const policy = group.runtimePolicy, recovery = taskRecoveryState(session);
+    if (recovery.reason === 'stalled') {
+      group.mission.status = 'blocked'; group.mission.blockedReason = '重复失败已暂停，请调整策略后从检查点继续';
+      agentManager.save(group); continue;
+    }
     if (recovery.available && (recovery.unknownActions.some(action => !['agent_wait', 'agent_inspect'].includes(action.name)) || recovery.externalHandles.length)) {
       group.mission.status = 'blocked'; group.mission.blockedReason = '主任务存在结果未知的操作，请从检查点核对恢复';
       agentManager.save(group); continue;
@@ -131,8 +135,15 @@ export function prepareTaskResume(session, checkpointId) {
 }
 
 async function runBoundSequence(session, text, attachments, options) {
-  agentManager.begin(session, getRunContext(), text);
   if (activeSequences.has(session.id)) return;
+  const admission = getRunContext();
+  for (const [id, running] of runningContexts) {
+    if (id !== session.id && samePath(running.executionRoot, admission.executionRoot) && (admission.meetingExclusive || running.meetingExclusive)) {
+      const error = new Error('数字员工任务需要独占当前工作区，请等待正在运行的任务结束');
+      error.status = 409; throw error;
+    }
+  }
+  agentManager.begin(session, admission, text);
   activeSequences.add(session.id);
   runningSessions.set(session.id, session);
   runningContexts.set(session.id, getRunContext());

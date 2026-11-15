@@ -1,3 +1,4 @@
+import { connectProxy } from './ssh-proxy.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -81,14 +82,15 @@ function connectClient(client, options, timeoutMs = 15000) {
   });
 }
 
-export async function inspectSshHost(id) {
+export async function inspectSshHost(id, auth = {}) {
   const connection = getSshConnection(id);
   if (!connection) throw new Error('SSH 连接不存在');
   const client = sshClient();
+  const route = await connectionRoute(connection, auth, true);
   let observed = null;
   const options = {
     host: connection.host, port: connection.port, username: connection.username,
-    readyTimeout: 10000, tryKeyboard: false, agentForward: false,
+    readyTimeout: 10000, tryKeyboard: false, agentForward: false, sock: route.sock,
     hostVerifier(key) {
       observed = hostFingerprint(Buffer.isBuffer(key) ? key : Buffer.from(key, 'hex'));
       queueMicrotask(() => client.end());
@@ -98,7 +100,7 @@ export async function inspectSshHost(id) {
   try { await connectClient(client, options, 11000); }
   catch (error) {
     if (!observed) throw new Error(error.message === 'Timed out while waiting for handshake' ? 'SSH 主机握手超时' : `SSH 主机探测失败：${error.message}`);
-  } finally { try { client.end(); } catch {} }
+  } finally { try { client.end(); } catch {} route.close(); }
   if (!observed) throw new Error('未收到 SSH 主机指纹');
   return { fingerprint: observed, trusted: observed === connection.hostKeyFingerprint, changed: Boolean(connection.hostKeyFingerprint && observed !== connection.hostKeyFingerprint) };
 }
@@ -106,6 +108,8 @@ export async function inspectSshHost(id) {
 function cleanupConnection(id, session, signal = 'SSH_DISCONNECTED') {
   if (session.closed) return;
   session.closed = true;
+  session.authentication = null;
+  session.route?.close();
   for (const terminal of session.terminals.values()) {
     terminal.status = 'exited';
     try { terminal.stream.close(); } catch {}
@@ -118,21 +122,52 @@ function cleanupConnection(id, session, signal = 'SSH_DISCONNECTED') {
   terminalEvents.emit('event', { type: 'ssh_connection_status', connectionId: id, connected: false, signal });
 }
 
-export async function connectSsh(id, { passphrase, password } = {}) {
+
+async function forwardSocket(client, connection) {
+ return new Promise((resolve,reject)=>client.forwardOut('127.0.0.1',0,connection.host,connection.port,(error,stream)=>error?reject(new Error('跳板机无法连接下一跳')):resolve(stream)));
+}
+async function connectionRoute(connection, auth = {}, probe = false) {
+ const clients=[], sockets=[]; let upstream=null;
+ const close=()=>{for(const c of [...clients].reverse())try{c.end();}catch{}for(const socket of sockets)socket.destroy();};
+ try {
+  const ids=connection.jumpConnectionIds||[];
+  if(ids.length>4||new Set(ids).size!==ids.length||ids.includes(connection.id))throw new Error('跳板机链无效');
+  const hops=ids.map(id=>{const hop=getSshConnection(id);if(!hop?.hostKeyFingerprint)throw new Error('请先单独连接并信任每台跳板机');return hop;});
+  let sock;
+  if(connection.proxy){sock=await connectProxy(connection.proxy,hops[0]||connection,auth.proxyPassword);sockets.push(sock);}
+  for(const hop of hops){
+   if(upstream)sock=await forwardSocket(upstream,hop);
+   const client=sshClient();clients.push(client);client.on('error',()=>{});
+   const options=clientOptions(hop,{...(active.get(hop.id)?.authentication||{}),...(auth.credentials?.[hop.id]||{}),hostVerifier:key=>hostFingerprint(Buffer.isBuffer(key)?key:Buffer.from(key,'hex'))===hop.hostKeyFingerprint});
+   if(sock)options.sock=sock;
+   try{await connectClient(client,options);}catch(error){throw new Error('跳板机 '+hop.name+'：'+sshConnectionError(hop.authMode,error));}
+   upstream=client;
+  }
+  if(upstream)sock=await forwardSocket(upstream,connection);
+  return {sock,clients,close};
+ }catch(error){close();throw error;}
+}
+
+export async function connectSsh(id, auth = {}) {
+  const {passphrase,password}=auth;
   const connection = getSshConnection(id);
   if (!connection) throw new Error('SSH 连接不存在');
   if (!connection.hostKeyFingerprint) throw new Error('请先检查并确认 SSH 主机指纹');
   const existing = active.get(id);
   if (existing && !existing.closed) return { id, connected: true };
   const client = sshClient();
-  const session = { client, terminals: new Map(), closed: false };
-  const options = clientOptions(connection, { passphrase, password, hostVerifier(key) {
+  const route=await connectionRoute(connection,auth);
+  const session = { client, route, authentication: {password,passphrase}, terminals: new Map(), closed: false };
+  let options;
+  try { options = clientOptions(connection, { passphrase, password, hostVerifier(key) {
     const actual = hostFingerprint(Buffer.isBuffer(key) ? key : Buffer.from(key, 'hex'));
     return actual === connection.hostKeyFingerprint;
-  } });
+  } }); } catch(error){route.close();throw error;}
+  if(route.sock)options.sock=route.sock;
   try { await connectClient(client, options); }
-  catch (error) { try { client.end(); } catch {} throw new Error(sshConnectionError(connection.authMode, error)); }
+  catch (error) { route.close();try { client.end(); } catch {} throw new Error(sshConnectionError(connection.authMode, error)); }
   active.set(id, session);
+  for(const hop of route.clients)hop.on('close',()=>{cleanupConnection(id,session);try{client.end();}catch{}});
   client.on('error', () => cleanupConnection(id, session));
   client.on('end', () => cleanupConnection(id, session));
   client.on('close', () => cleanupConnection(id, session));

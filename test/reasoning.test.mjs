@@ -28,6 +28,12 @@ test('default sends no thinking fields; effort encodes per protocol without chan
   assert.equal(request('openai-responses', setting).model, 'Proxy/Model-Fast');
   assert.throws(() => request('openai-chat', setting, { reasoning: { supportedEfforts: ['low'] } }), /不支持/);
 });
+test('Gemini reasoning does not reuse the OpenAI mapping', () => {
+  const gemini3 = request('gemini', { mode: 'effort', effort: 'low', adapter: 'openai' }, { model: 'gemini-3-flash' });
+  assert.deepEqual(gemini3.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  const gemini25 = request('gemini', { mode: 'effort', effort: 'medium', adapter: 'auto' }, { model: 'gemini-2.5-flash' });
+  assert.deepEqual(gemini25.generationConfig.thinkingConfig, { thinkingBudget: 4096 });
+});
 test('Anthropic budget increases default output allowance but honors explicit limits', () => {
   const setting = { mode: 'budget', budget: 4096, adapter: 'auto' };
   const body = request('anthropic', setting);

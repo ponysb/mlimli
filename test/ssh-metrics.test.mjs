@@ -34,7 +34,8 @@ test('SSH metric command parses tagged CPU deltas and disk capacity without conv
   assert.equal(m.cpu.utilizationPercent, 50); assert.equal(m.cpu.cores, 1);
   assert.equal(m.memory.usedPercent, 75); assert.equal(m.disk.usedPercent, 20);
   assert.equal(m.disk.totalBytes, 10240000); assert.equal(m.disk.path, '/');
-  assert.ok(commands[0].includes("df -Pk '/'"));
+  assert.ok(commands.some(command=>command.includes("df -Pk '/'")));
+  assert.ok(Number.isFinite(m.latencyMs));
   malformed = true;
-  assert.equal((await provider.readSshServerMetrics(c.id)).disk, null);
+  assert.equal((await provider.readSshServerMetrics(c.id,{force:true})).disk, null);
 });

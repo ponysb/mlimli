@@ -49,7 +49,8 @@ export class RunControl {
   }
   observe(tool, args, result) {
     if (!this.policy.enabled || ['agent_wait', 'read_tool_output'].includes(tool.name)) return null;
-    if (tool.permission === 'L1' && result.status !== 'error') { this.history = []; this.warning = null; return null; }
+    const failed = ['error', 'denied'].includes(result.status) || (Number.isInteger(result.exitCode) && result.exitCode !== 0);
+    if (tool.permission === 'L1' && !failed && (!result.status || result.status === 'ok')) { this.history = []; this.warning = null; return null; }
     const key = crypto.createHash('sha256').update(JSON.stringify([tool.name, canonical(args)])).digest('hex');
     const hash = crypto.createHash('sha256').update(JSON.stringify(toolResultState(result)) + toolResultText(result)).digest('hex');
     const previous = this.history.filter(row => row.key === key);
@@ -58,10 +59,14 @@ export class RunControl {
       this.history = this.history.filter(row => row.key !== key);
       if (this.warning?.key === key) this.warning = null;
     }
-    this.history.push({ key, hash }); this.history = this.history.slice(-12);
+    this.history.push({ key, hash }); this.history = this.history.slice(-Math.max(12, this.policy.repeatThreshold * 2));
     const repeats = this.history.filter(row => row.key === key && row.hash === hash).length;
+    if (failed && repeats >= this.policy.repeatThreshold * 2) {
+      const notice = { kind: 'repeated_failure', tool: tool.name, repeats, pause: true, text: `${tool.name} 的相同参数和失败结果已出现 ${repeats} 次，提醒换策略后仍未取得进展。任务已暂停并保存检查点；请核对错误、修复前置条件或调整方案后继续。任务尚未完成。` };
+      this.warning = { ...notice, key }; this.notices.push(notice); return notice;
+    }
     if (repeats < this.policy.repeatThreshold || this.warning?.key === key) return null;
-    const notice = { kind: 'repeated_result', tool: tool.name, repeats, text: `${tool.name} 的相同参数和结果已出现 ${repeats} 次。先判断是否必要轮询；否则改变查询/修复策略。若当前要求已有验证证据，核对后交付，不继续无关扫描。` };
+    const notice = { kind: 'repeated_result', tool: tool.name, repeats, text: `${tool.name} 的相同参数和结果已出现 ${repeats} 次。${failed ? '调用持续失败，请检查前置条件并改变修复策略；继续返回相同失败将暂停并保存进度。' : '先判断是否必要轮询；否则改变查询/修复策略。若当前要求已有验证证据，核对后交付，不继续无关扫描。'}` };
     this.warning = { ...notice, key }; this.notices.push(notice); return notice;
   }
   state(step, { force = false } = {}) {

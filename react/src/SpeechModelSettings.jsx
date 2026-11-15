@@ -45,7 +45,7 @@ export default function SpeechModelSettings({ onStatus, disabled = false }) {
         {status.state === 'installing' && status.installingModelId === model.id ? <LoaderCircle size={15} className="spin"/> : model.installed ? <Check size={15}/> : <Download size={15}/>}
         {status.state === 'installing' && status.installingModelId === model.id ? '正在安装…' : status.ready && status.modelId === model.id ? '当前使用' : model.installed ? '切换使用' : '安装并使用'}
       </button>{(model.installed || model.removable) && <button type="button" className="speech-model-delete" disabled={locked} title={`删除 ${model.name}`} aria-label={`删除 ${model.name}`} onClick={() => remove(model)}><Trash2 size={16}/></button>}</div></div>
-      <details className="speech-model-more"><summary>详细信息</summary><div><p>{model.platformNote}</p><p>首次模型下载约 {model.totalDownloadMB} MB，包含发言检测、声纹及预览，共享文件会复用{model.engine === 'transformers' ? '；另需约 2–5 GB 推理依赖' : '；另需运行环境'}。</p><p>{model.reference}</p><p>评测数据来自论文或官方原版模型；量化版本、本机录音与速度以实际使用为准，不同测试条件不能直接排名。</p><a href={model.source} target="_blank" rel="noreferrer">查看测试来源</a></div></details>
+      <details className="speech-model-more"><summary>详细信息</summary><div><p>{model.platformNote} · {model.reference}</p><a href={model.source} target="_blank" rel="noreferrer">查看测试来源</a></div></details>
       {!model.supported && <p className="voice-error">{model.unavailableReason}</p>}
       {status.installingModelId === model.id && status.state === 'installing' && <div className="speech-download-progress" role="status">
         <div className="speech-download-head"><b>{status.stage}</b><span>{status.currentFile && status.fileTotalBytes > 0 ? `${Math.min(100, Math.round(status.fileDownloadedBytes / status.fileTotalBytes * 100))}%` : '准备中'}</span></div>
@@ -58,7 +58,7 @@ export default function SpeechModelSettings({ onStatus, disabled = false }) {
       {status.installingModelId === model.id && status.error && <p className="voice-error" role="alert">{status.error}</p>}
     </article>)}</div>
     {error && <p className="voice-error" role="alert">{error}</p>}
-    <details className="speech-model-notes"><summary>下载方式与识别说明</summary><p>客户端会优先直连国内下载源，模型和运行依赖只保存在本机。所有模型共用发言检测与说话人区分；64 位环境提供中文实时预览，其他语言以断句后的结果为准。</p></details>
+    <details className="speech-model-notes"><summary>下载与识别说明</summary><p>模型与依赖保存在本机；模型共用发言检测和说话人区分。</p></details>
     {(disabled || status?.activeSessions > 0) && <p className="voice-hint">录制结束后可以下载和切换模型。</p>}
   </section>;
 }

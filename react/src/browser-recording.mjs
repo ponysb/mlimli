@@ -49,8 +49,8 @@ export function requestUserMedia(constraints, timeoutMs = 15000) {
 }
 
 export class BrowserRecording {
-  constructor({ mode, cameraStream, recordMedia = true, onPcm, onMedia, onEnded, onError, onPreview, onInterrupted }) {
-    Object.assign(this, { mode, cameraStream, recordMedia, onPcm, onMedia, onEnded, onError, onPreview, onInterrupted });
+  constructor({ mode, cameraStream, excludeSystemAudio = false, recordMedia = true, onPcm, onMedia, onEnded, onError, onPreview, onInterrupted }) {
+    Object.assign(this, { mode, cameraStream, excludeSystemAudio, recordMedia, onPcm, onMedia, onEnded, onError, onPreview, onInterrupted });
     this.streams = []; this.nodes = []; this.stopped = false; this.portTasks = new Map(); this.portSequence = 0;
     if (cameraStream) this.streams.push(cameraStream);
   }
@@ -90,6 +90,34 @@ export class BrowserRecording {
   async pausePcm() {
     await this.command('pause');
   }
+  async pause() {
+    if (this.stopped || this.paused) return;
+    this.paused = true;
+    try {
+      await this.pausePcm();
+      if (this.recorder?.state === 'recording') {
+        await new Promise((resolve, reject) => {
+          const recorder = this.recorder;
+          const done = () => { clearTimeout(timer); recorder.removeEventListener('pause', done); resolve(); };
+          const timer = setTimeout(() => { recorder.removeEventListener('pause', done); reject(new Error('录制器暂停超时，请重试')); }, 3000);
+          recorder.addEventListener('pause', done, { once: true });
+          try { recorder.requestData(); recorder.pause(); }
+          catch (error) { clearTimeout(timer); recorder.removeEventListener('pause', done); reject(error); }
+        });
+      }
+    } finally {
+      // Keep the capture permission and tracks for the same recording, while
+      // suspending audio processing. MediaRecorder also pauses video output.
+      await this.context?.suspend();
+    }
+  }
+  async resume() {
+    if (this.stopped || !this.paused) return;
+    await this.context.resume();
+    await this.beginPcm();
+    if (this.recorder?.state === 'paused') this.recorder.resume();
+    this.paused = false;
+  }
   requestMedia(constraints, timeoutMs = 15000) {
     return requestUserMedia(constraints, timeoutMs);
   }
@@ -126,7 +154,7 @@ export class BrowserRecording {
     if (this.mode === 'screen') {
       // Screen meetings capture a shared browser window or desktop surface.
       // Invoke this before any await so Chromium still sees the button gesture.
-      const video = await this.requestDisplay({ video: true, audio: true });
+      const video = await this.requestDisplay({ video: true, audio: !this.excludeSystemAudio });
       this.streams.push(video);
       if (this.stopped) { this.cleanup(); throw new DOMException('已取消录制', 'AbortError'); }
       try {
@@ -163,6 +191,7 @@ export class BrowserRecording {
       if (!paused) await this.beginPcm();
       if (this.recordMedia) { this.mix = this.context.createMediaStreamDestination(); this.bus.connect(this.mix); }
       for (const stream of this.streams) {
+        if (this.excludeSystemAudio && this.mode === 'screen' && stream.getVideoTracks().length) continue;
         if (!stream.getAudioTracks().length) continue;
         const input = this.context.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
         const gain = this.context.createGain(); gain.gain.value = 1;

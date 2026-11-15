@@ -199,7 +199,22 @@ export default async function setup(ctx) {
         text: { type: 'string', description: 'append_paragraph：段落文本' },
         sheet: { type: 'string', description: 'set_cells：工作表名（可选）' },
         cells: { type: 'object', description: 'set_cells：单元格映射' },
-        sheets: { type: 'array', description: 'create_xlsx：[{name, rows}]' },
+        sheets: {
+          type: 'array',
+          description: 'create_xlsx：[{name, rows}]；rows 中的单元格可填写文本或数字',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '工作表名称' },
+              rows: {
+                type: 'array',
+                description: '二维单元格数据；每行是一个数组',
+                items: { type: 'array', items: { type: 'string' } },
+              },
+            },
+            required: ['name', 'rows'],
+          },
+        },
       },
       required: ['path', 'action'],
     },

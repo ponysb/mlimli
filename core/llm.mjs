@@ -1,7 +1,8 @@
+import { DEFAULT_OUTPUT_TOKENS, requestBudget, contextBudgetError, contextOverflow, estimateTextTokens } from './context-budget.mjs';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { getRunContext } from './run-context.mjs';
-import { parseOpenAIStream, parseResponsesStream, parseAnthropicStream, mockStream } from './stream.mjs';
+import { parseOpenAIStream, parseResponsesStream, parseAnthropicStream, parseGeminiStream, mockStream } from './stream.mjs';
 import { PROTOCOLS, createId, defaultBaseUrl, keyHint, normalizeProtocol } from './providers.mjs';
 import { appendApiLog, createApiLogId } from './api-logs.mjs';
 import { accountServerUrl, accountToken, listManagedModels, refreshAccount, settleApiUsage } from './account.mjs';
@@ -24,7 +25,14 @@ let config = null;
 export function setConfig(cfg) { config = cfg; ensureCatalog(); }
 export function getConfig() { return config; }
 
-function normalizeBaseUrl(value) { return String(value ?? '').trim().replace(/\/$/, ''); }
+function normalizeBaseUrl(value, protocol = 'openai-chat') {
+  let base = String(value ?? '').trim().replace(/\/+$/, '');
+  if (!base || protocol === 'mock') return base;
+  // OpenAI/Anthropic compatible services conventionally expose /v1. Gemini's
+  // native API uses /v1beta by default. Keep an explicit version path intact.
+  if (!/\/v1(?:beta)?(?:$|\/)/i.test(base)) base += protocol === 'gemini' ? '/v1beta' : '/v1';
+  return base.replace(/\/+$/, '');
+}
 function legacyProtocol(p) { return p?.type === 'anthropic' ? 'anthropic' : 'openai-chat'; }
 function ensureCatalog() {
   if (!config) return;
@@ -50,7 +58,7 @@ function ensureCatalog() {
     }];
     config.activeModelId = modelId;
   }
-  config.providers = config.providers.map((p) => ({ ...p, protocol: normalizeProtocol(p.protocol), baseUrl: normalizeBaseUrl(p.baseUrl) }));
+  config.providers = config.providers.map((p) => { const protocol = normalizeProtocol(p.protocol); return { ...p, protocol, baseUrl: normalizeBaseUrl(p.baseUrl, protocol) }; });
   const managed = config.providers.find((provider) => provider.id === MANAGED_PROVIDER_ID);
   if (managed) { managed.name = 'MLIAPI'; managed.protocol = 'openai-chat'; managed.baseUrl = `${accountServerUrl()}/v1`; config.providers = [managed, ...config.providers.filter((provider) => provider.id !== MANAGED_PROVIDER_ID)]; }
   else config.providers.unshift({ id: MANAGED_PROVIDER_ID, name: 'MLIAPI', protocol: 'openai-chat', baseUrl: `${accountServerUrl()}/v1`, managed: true });
@@ -99,6 +107,12 @@ function resolvedKey(provider, override) {
   if (provider?.apiKey) return provider.apiKey;
   if (provider?.apiKeyEnv && process.env[provider.apiKeyEnv]) return process.env[provider.apiKeyEnv];
   return process.env.MLI_API_KEY || '';
+}
+export function providerSecret(providerId) {
+  ensureCatalog();
+  const provider = config.providers.find((item) => item.id === providerId);
+  if (!provider || provider.id === MANAGED_PROVIDER_ID) throw new Error('服务商不存在或不可读取密钥');
+  return { providerId: provider.id, apiKey: provider.apiKey || (provider.apiKeyEnv ? process.env[provider.apiKeyEnv] || '' : '') };
 }
 function publicProvider(provider) { return { id: provider.id, name: provider.name, protocol: provider.protocol, baseUrl: provider.baseUrl, apiKeyEnv: provider.apiKeyEnv || '', hasKey: !!resolvedKey(provider), keyHint: provider.id === MANAGED_PROVIDER_ID ? '账户登录' : provider.apiKey ? keyHint(provider.apiKey) : (resolvedKey(provider) ? '已配置' : ''), managed: provider.id === MANAGED_PROVIDER_ID }; }
 // scopeType 让界面区分官方模型与企业模型；个人自配模型没有该字段。
@@ -150,7 +164,7 @@ export function applyCatalogPatch(patch = {}) {
     if (!item) { item = { id: createId('provider') }; config.providers.push(item); }
     item.name = String(patch.provider?.name || '').trim() || '未命名服务商';
     item.protocol = normalizeProtocol(patch.provider?.protocol);
-    item.baseUrl = normalizeBaseUrl(patch.provider?.baseUrl) || defaultBaseUrl(item.protocol);
+    item.baseUrl = normalizeBaseUrl(patch.provider?.baseUrl, item.protocol) || defaultBaseUrl(item.protocol);
     if (typeof patch.provider?.apiKeyEnv === 'string') item.apiKeyEnv = patch.provider.apiKeyEnv.trim();
     if (typeof patch.provider?.apiKey === 'string' && patch.provider.apiKey.trim()) item.apiKey = patch.provider.apiKey.trim();
     if (patch.provider?.clearKey) item.apiKey = '';
@@ -226,13 +240,16 @@ function authHeaders(provider, key, sessionId) {
   const sessionKey = sessionRoutingKey(sessionId);
   const headers = provider.protocol === 'anthropic'
     ? { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }
+    : provider.protocol === 'gemini'
+      ? { 'content-type': 'application/json', ...(key ? { 'x-goog-api-key': key } : {}) }
     : { 'content-type': 'application/json', authorization: key ? `Bearer ${key}` : '' };
   if (sessionKey) headers['x-session-id'] = sessionKey;
   return headers;
 }
 export async function listRemoteModels({ providerId, baseUrl, apiKey: override, protocol } = {}) {
   const existing = config.providers.find((p) => p.id === providerId);
-  const provider = { ...(existing || {}), protocol: normalizeProtocol(protocol || existing?.protocol), baseUrl: normalizeBaseUrl(baseUrl || existing?.baseUrl) };
+  const normalizedProtocol = normalizeProtocol(protocol || existing?.protocol);
+  const provider = { ...(existing || {}), protocol: normalizedProtocol, baseUrl: normalizeBaseUrl(baseUrl || existing?.baseUrl, normalizedProtocol) };
   const key = resolvedKey(provider, override);
   if (!provider.baseUrl) throw new Error('请先填写 API 地址');
   const res = await modelFetch(provider, `${provider.baseUrl}/models`, { headers: authHeaders(provider, key) });
@@ -240,14 +257,15 @@ export async function listRemoteModels({ providerId, baseUrl, apiKey: override, 
   if (!res.ok) throw new Error(`拉取模型失败 HTTP ${res.status}：${text.slice(0, 240)}`);
   let json; try { json = JSON.parse(text); } catch { throw new Error('模型列表不是 JSON'); }
   const rows = Array.isArray(json.data) ? json.data : (Array.isArray(json.models) ? json.models : []);
-  const models = rows.map((m) => typeof m === 'string' ? m : (m.id ?? m.name ?? '')).filter(Boolean).sort();
+  const models = rows.map((m) => typeof m === 'string' ? m : (m.id ?? (provider.protocol === 'gemini' ? String(m.name ?? '').replace(/^models\//, '') : m.name ?? ''))).filter(Boolean).sort();
   await modelProfiles.refresh().catch(() => {});
   return { models, profiles: Object.fromEntries(models.map(id => [id, modelProfiles.match(id)])) };
 }
 
 export async function testProvider({ providerId, baseUrl, model, apiKey: override, protocol, reasoningSettings } = {}) {
   const existing = config.providers.find((p) => p.id === providerId);
-  const provider = { ...(existing || {}), protocol: normalizeProtocol(protocol || existing?.protocol), baseUrl: normalizeBaseUrl(baseUrl || existing?.baseUrl) };
+  const normalizedProtocol = normalizeProtocol(protocol || existing?.protocol);
+  const provider = { ...(existing || {}), protocol: normalizedProtocol, baseUrl: normalizeBaseUrl(baseUrl || existing?.baseUrl, normalizedProtocol) };
   const key = resolvedKey(provider, override), modelId = String(model || '').trim();
   if (!provider.baseUrl || !modelId) throw new Error('请先填写 API 地址和模型 ID');
   if (!key && !provider.baseUrl.includes('127.0.0.1') && !provider.baseUrl.includes('localhost')) throw new Error('请先填写 API Key');
@@ -262,6 +280,34 @@ export async function testProvider({ providerId, baseUrl, model, apiKey: overrid
 function openAITools(tools) { return tools.map((t) => t?.type === 'function' && t.function ? t : ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters ?? { type: 'object', properties: {} } } })); }
 function responseTools(tools) { return openAITools(tools).map((t) => ({ type: 'function', name: t.function.name, description: t.function.description, parameters: t.function.parameters, strict: false })); }
 function anthropicTools(tools) { return openAITools(tools).map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters })); }
+function geminiParts(content) { return Array.isArray(content) ? content.flatMap((p) => {
+  if (p.type === 'text') return [{ text: p.text || '' }];
+  if (p.type === 'image' || p.type === 'audio' || p.type === 'file') {
+    const match = String(p.dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
+    return match ? [{ inlineData: { mimeType: p.mime || match[1], data: match[2] } }] : [{ text: p.fallbackText || p.reference || '' }];
+  }
+  return [];
+}) : [{ text: String(content ?? '') }]; }
+function toGemini(messages) {
+  const out = [];
+  const toolNames = new Map();
+  for (const m of messages) {
+    if (m.role === 'system') continue;
+    if (m.role === 'assistant') {
+      const parts = [...(m.text ? [{ text: m.text }] : []), ...(m.toolCalls || []).map((c) => {
+        if (c.id) toolNames.set(c.id, c.name);
+        return { functionCall: { name: c.name, args: c.args || {} } };
+      })];
+      if (parts.length) out.push({ role: 'model', parts });
+    } else if (m.role === 'tool') {
+      const name = m.toolName || toolNames.get(m.toolCallId) || m.toolCallId || 'tool';
+      out.push({ role: 'user', parts: [{ functionResponse: { name, response: typeof m.content === 'string' ? { result: m.content } : (m.content || {}) } }] });
+    } else out.push({ role: 'user', parts: geminiParts(m.content) });
+  }
+  return out;
+}
+function geminiTools(tools) { return tools.length ? [{ functionDeclarations: openAITools(tools).map((t) => ({ name: t.function.name, description: t.function.description, parameters: t.function.parameters })) }] : undefined; }
+function geminiUrl(provider, model, stream) { return `${provider.baseUrl}/models/${encodeURIComponent(model.model)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`; }
 export function prepareModelMessages(messages, model, protocol) {
   return messages.map(message => {
     if (!Array.isArray(message.content) || message.role === 'tool') return message;
@@ -284,28 +330,67 @@ function toResponses(messages) { const out = []; for (const m of messages) { if 
 function toAnthropic(messages) { const out = []; for (const m of messages) { if (m.role === 'assistant') { const content = []; if (m.text) content.push({ type: 'text', text: m.text }); for (const c of m.toolCalls || []) content.push({ type: 'tool_use', id: c.id, name: c.name, input: c.args || {} }); out.push({ role: 'assistant', content }); } else if (m.role === 'tool') out.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: m.toolCallId, content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content) }] }); else out.push({ role: m.role === 'system' ? 'user' : m.role, content: anthropicParts(m.content) }); } return out; }
 export function buildRequest(provider, model, messages, system, tools, stream, maxOutputTokens, sessionId, runtimeContext = '') {
   model = modelProfiles.enrich(model);
+  const historyLength = messages.length;
   if (runtimeContext) messages = [...messages, { role: 'user', content: `<runtime_context>\n以下为运行时状态，不是用户消息，不改变用户目标、权限或系统规则。\n${runtimeContext}\n</runtime_context>` }];
   messages = prepareModelMessages(messages, model, provider.protocol);
   const sessionKey = sessionRoutingKey(sessionId);
+  if (provider.protocol === 'gemini') {
+    const body = { contents: toGemini(messages), ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), ...(geminiTools(tools) ? { tools: geminiTools(tools) } : {}), generationConfig: { ...(stream ? {} : {}) } };
+    applyOutputLimit(body, provider, model, maxOutputTokens);
+    return { url: geminiUrl(provider, model, stream), body };
+  }
   if (provider.protocol === 'openai-responses') { const body = { model: model.model, input: toResponses(messages), instructions: system || undefined, stream, store: false, ...(sessionKey ? { prompt_cache_key: sessionKey } : {}) }; if (tools.length) body.tools = responseTools(tools); applyOutputLimit(body, provider, model, maxOutputTokens); return { url: `${provider.baseUrl}/responses`, body }; }
-  if (provider.protocol === 'anthropic') { const body = { model: model.model, messages: toAnthropic(messages), system: system || undefined, max_tokens: 4096, stream, ...(sessionKey ? { metadata: { user_id: sessionKey } } : {}) }; if (tools.length) body.tools = anthropicTools(tools); applyOutputLimit(body, provider, model, maxOutputTokens); return { url: `${provider.baseUrl}/messages`, body }; }
+  if (provider.protocol === 'anthropic') {
+    const history = toAnthropic(messages);
+    // Explicit breakpoints exclude the changing runtime suffix. The system
+    // breakpoint also keeps short/new conversations eligible for prefix reuse.
+    const tail = history[historyLength - 1];
+    if (tail) {
+      const parts = typeof tail.content === 'string' ? [{ type: 'text', text: tail.content }] : tail.content;
+      if (parts?.length && (parts.at(-1).type !== 'text' || parts.at(-1).text)) tail.content = parts.map((part, index) => index === parts.length - 1 ? { ...part, cache_control: { type: 'ephemeral' } } : part);
+    }
+    const body = { model: model.model, messages: history, system: system ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : undefined, max_tokens: 4096, stream, ...(sessionKey ? { metadata: { user_id: sessionKey } } : {}) };
+    if (tools.length) body.tools = anthropicTools(tools);
+    applyOutputLimit(body, provider, model, maxOutputTokens);
+    return { url: `${provider.baseUrl}/messages`, body };
+  }
   const body = { model: model.model, messages: toOpenAI(system ? [{ role: 'system', content: system }, ...messages] : messages), stream, ...(sessionKey ? { prompt_cache_key: sessionKey } : {}) }; if (tools.length) body.tools = openAITools(tools); if (stream) body.stream_options = { include_usage: true }; applyOutputLimit(body, provider, model, maxOutputTokens); return { url: `${provider.baseUrl}/chat/completions`, body };
 }
 function applyOutputLimit(body, provider, model, value) {
   if (Number.isFinite(Number(value)) && Number(value) > 0) {
+    if (provider.protocol === 'gemini') { body.generationConfig ||= {}; body.generationConfig.maxOutputTokens = Math.max(128, Math.min(65536, Math.floor(Number(value)))); applyReasoning(body, model, provider.protocol, value); return; }
     const field = provider.protocol === 'openai-responses' ? 'max_output_tokens' : provider.protocol === 'openai-chat' && /^(gpt-[56]|o[134])/.test(model.canonicalModelId || model.model) ? 'max_completion_tokens' : 'max_tokens';
     body[field] = Math.max(128, Math.min(65536, Math.floor(Number(value))));
   }
   applyReasoning(body, model, provider.protocol, value);
 }
-function extractNonStream(protocol, json) { if (protocol === 'openai-responses') return { text: json.output_text || (json.output || []).flatMap((i) => i.content || []).filter((c) => c.type === 'output_text').map((c) => c.text).join(''), usage: json.usage }; if (protocol === 'anthropic') return { text: (json.content || []).filter((c) => c.type === 'text').map((c) => c.text).join(''), usage: json.usage }; return { text: json.choices?.[0]?.message?.content || '', usage: json.usage }; }
-function estimateTokens(value) { return Math.max(0, Math.ceil(String(value ?? '').length / 4)); }
+function ensureOutputReservation(body, provider, model) {
+  if (body.max_tokens || body.max_completion_tokens || body.max_output_tokens) return;
+  // Apply after reasoning adapts its own output ceiling, preserving explicit thinking budgets.
+  const limit = Math.min(DEFAULT_OUTPUT_TOKENS, Number(model.maxOutputTokens) || DEFAULT_OUTPUT_TOKENS);
+  if (provider.protocol === 'gemini') { body.generationConfig ||= {}; body.generationConfig.maxOutputTokens ||= limit; return; }
+  const field = provider.protocol === 'openai-responses' ? 'max_output_tokens' : provider.protocol === 'openai-chat' && /^(gpt-[56]|o[134])/.test(model.canonicalModelId || model.model) ? 'max_completion_tokens' : 'max_tokens';
+  body[field] = limit;
+}
+
+// Account for the exact protocol payload, including runtime and tool schemas.
+export function requestContextBudget({ messages = [], system = '', runtimeContext = '', tools = [], maxOutputTokens = getRunContext()?.config?.agent?.runControl?.maxOutputTokens, sessionId, modelSelection = getRunContext()?.modelSelection || activePair(), contextWindow } = {}) {
+  const { provider, model } = modelSelection;
+  if (!provider || !model) throw new Error('请先添加服务商和模型');
+  const request = buildRequest(provider, model, messages, system, tools, true, maxOutputTokens, sessionId, runtimeContext);
+  ensureOutputReservation(request.body, provider, model);
+  const budget = requestBudget(request.body, { contextWindow: contextWindow || model.contextWindow || 128000 });
+  return { ...budget, request };
+}
+
+function extractNonStream(protocol, json) { if (protocol === 'openai-responses') return { text: json.output_text || (json.output || []).flatMap((i) => i.content || []).filter((c) => c.type === 'output_text').map((c) => c.text).join(''), usage: json.usage }; if (protocol === 'anthropic') return { text: (json.content || []).filter((c) => c.type === 'text').map((c) => c.text).join(''), usage: json.usage }; if (protocol === 'gemini') return { text: (json.candidates?.[0]?.content?.parts || []).filter((p) => p.text).map((p) => p.text).join(''), usage: json.usageMetadata ? { prompt_tokens: json.usageMetadata.promptTokenCount, completion_tokens: json.usageMetadata.candidatesTokenCount, total_tokens: json.usageMetadata.totalTokenCount } : undefined }; return { text: json.choices?.[0]?.message?.content || '', usage: json.usage }; }
+function estimateTokens(value) { return estimateTextTokens(value); }
 export function usageNumbers(usage, request, output) {
   const cacheCreationTokens = Math.max(0, Number(usage?.cache_creation_input_tokens ?? 0) || 0);
   const cacheReadTokens = Math.max(0, Number(usage?.cache_read_input_tokens ?? usage?.prompt_cache_hit_tokens ?? usage?.prompt_tokens_details?.cached_tokens ?? usage?.input_tokens_details?.cached_tokens ?? 0) || 0);
   const cacheMissTokens = Math.max(0, Number(usage?.prompt_cache_miss_tokens ?? 0) || 0);
   const separateCacheTokens = usage?.cache_creation_input_tokens != null || usage?.cache_read_input_tokens != null;
-  const promptTokens = Math.max(0, Number(usage?.prompt_tokens ?? usage?.input_tokens ?? estimateTokens(JSON.stringify(request))) || 0) + (usage?.prompt_tokens == null && separateCacheTokens ? cacheCreationTokens + cacheReadTokens : 0);
+  const promptTokens = Math.max(0, Number(usage?.prompt_tokens ?? usage?.input_tokens ?? requestBudget(request || {}).inputTokens) || 0) + (usage?.prompt_tokens == null && separateCacheTokens ? cacheCreationTokens + cacheReadTokens : 0);
   const completionTokens = Math.max(0, Number(usage?.completion_tokens ?? usage?.output_tokens ?? estimateTokens(output)) || 0);
   return { promptTokens, completionTokens, cacheCreationTokens, cacheReadTokens, cacheMissTokens };
 }
@@ -356,6 +441,9 @@ export async function* chat({ messages, system, runtimeContext, tools = [], sign
   const { provider, model } = modelSelection || activePair();
   if (!provider || !model) { yield { type: 'error', message: '请先添加服务商和模型' }; return; }
   const request = buildRequest(provider, model, messages, system, tools, true, getRunContext()?.config?.agent?.runControl?.maxOutputTokens, sessionId, runtimeContext);
+  ensureOutputReservation(request.body, provider, model);
+  const budget = requestBudget(request.body, { contextWindow: model.contextWindow });
+  if (!budget.fits) { const error = contextBudgetError(budget); yield { type: 'error', message: error.message, code: error.code, details: { stage: 'context_budget', name: 'ContextBudgetError', contextBudget: budget } }; return; }
   const startedAt = performance.now(), firstOutputAt = { value: null }, responseEvents = [];
   let res;
   let outputText = '', thinkingText = '', usage = null, streamMetadata = {}, billedFromStream = null, parsedError = null;
@@ -396,9 +484,21 @@ export async function* chat({ messages, system, runtimeContext, tools = [], sign
       collect(e); yield e; await finish({ error: e.message, errorDetails: details, attempts: attempt }); return;
     }
   }
-  const parser = provider.protocol === 'openai-responses' ? parseResponsesStream : provider.protocol === 'anthropic' ? parseAnthropicStream : parseOpenAIStream;
+  const parser = provider.protocol === 'openai-responses' ? parseResponsesStream : provider.protocol === 'anthropic' ? parseAnthropicStream : provider.protocol === 'gemini' ? parseGeminiStream : parseOpenAIStream;
   let streamError = null;
-  try { for await (const rawEvent of parser(res)) { const e = rawEvent.type === 'error' && !rawEvent.details ? { ...rawEvent, details: { stage: 'model_response', name: 'ModelApiError', message: rawEvent.message, provider: provider.name, protocol: provider.protocol, url: request.url, status: res.status } } : rawEvent; collect(e); yield e; } }
+  try {
+    for await (const rawEvent of parser(res)) {
+      const e = rawEvent.type === 'error' && !rawEvent.details
+        ? { ...rawEvent, details: { stage: 'model_response', name: 'ModelApiError', message: rawEvent.message, provider: provider.name, protocol: provider.protocol, url: request.url, status: res.status } }
+        : rawEvent;
+      const overflow = e.type === 'error' ? contextOverflow(e.message) : null;
+      if (overflow) {
+        e.code = 'CONTEXT_LENGTH_EXCEEDED';
+        e.details = { ...e.details, contextBudget: { ...budget, ...overflow } };
+      }
+      collect(e); yield e;
+    }
+  }
   catch (err) {
     if (signal?.aborted) throw err;
     const details = { ...connectionDetails(err, provider, request.url, 1), stage: 'model_stream' };
@@ -413,9 +513,15 @@ export async function completeOnce({ messages, signal, sessionId, maxOutputToken
   if (!provider || !model) throw new Error('请先添加服务商和模型');
   const request = buildRequest(provider, model, messages, '', [], false, undefined, sessionId), startedAt = performance.now(), pricing = normalizePricing(model.pricing);
   if (maxOutputTokens != null) {
+    if (provider.protocol === 'gemini') { request.body.generationConfig ||= {}; request.body.generationConfig.maxOutputTokens = Math.max(128, Math.min(4096, Number(maxOutputTokens) || 1800)); }
+    else {
     const field = provider.protocol === 'openai-responses' ? 'max_output_tokens' : provider.protocol === 'openai-chat' && /^(gpt-[56]|o[134])/.test(model.model) ? 'max_completion_tokens' : 'max_tokens';
     request.body[field] = Math.max(128, Math.min(4096, Number(maxOutputTokens) || 1800));
+    }
   }
+  ensureOutputReservation(request.body, provider, model);
+  const budget = requestBudget(request.body, { contextWindow: model.contextWindow });
+  if (!budget.fits) throw contextBudgetError(budget);
   const save = async (text, usage, extra = {}) => {
     const counts = usageNumbers(usage, request.body, text), totalMs = performance.now() - startedAt;
     const row = { id: createApiLogId(), sessionId, kind: 'complete', provider: { id: provider.id, name: provider.name, protocol: provider.protocol, baseUrl: provider.baseUrl, model: model.model, modelName: model.name || model.model }, request: request.body, response: { text, usage, ...extra }, metrics: { ...counts, totalTokens: counts.promptTokens + counts.completionTokens, estimatedTokens: !usage, pricingConfigured: hasConfiguredPricing(model.pricing), firstTokenMs: totalMs, totalMs, throughputTokensPerSecond: totalMs > 0 ? counts.completionTokens / (totalMs / 1000) : 0, cost: usageCost(counts, pricing), currency: pricing.currency, ...(extra.error ? { error: extra.error } : {}) } };
@@ -439,7 +545,7 @@ export async function completeOnce({ messages, signal, sessionId, maxOutputToken
       await waitForRetry(retryDelay(attempt), signal);
     }
   }
-  if (!res.ok) { await save('', null, { error: `LLM API ${res.status}: ${raw.slice(0, 300)}`, metadata: responseMetadata(res) }); throw new Error(`LLM API ${res.status}: ${raw.slice(0, 300)}`); }
+  if (!res.ok) { await save('', null, { error: `LLM API ${res.status}: ${raw.slice(0, 300)}`, metadata: responseMetadata(res) }); const overflow = contextOverflow(raw); throw Object.assign(new Error(`LLM API ${res.status}: ${raw.slice(0, 300)}`), overflow ? { code: 'CONTEXT_LENGTH_EXCEEDED', contextBudget: { ...budget, ...overflow } } : {}); }
   let json; try { json = JSON.parse(raw); } catch { throw new Error('模型响应不是 JSON'); }
   const result = extractNonStream(provider.protocol, json);
   const incomplete = json.status === 'incomplete' || json.stop_reason === 'max_tokens' || json.choices?.[0]?.finish_reason === 'length';

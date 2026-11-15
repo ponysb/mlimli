@@ -294,6 +294,39 @@ export async function* parseAnthropicStream(res) {
   if (!responseFinished) yield { type: "done", reason: "incomplete" };
 }
 
+/** Google Gemini native generateContent SSE -> unified StreamEvent. */
+export async function* parseGeminiStream(res) {
+  const started = new Set();
+  let finished = false;
+  yield* parseSse(res, (event) => {
+    const out = [];
+    if (event.error) {
+      out.push({ type: 'error', message: event.error.message || String(event.error) });
+      return out;
+    }
+    if (event.modelVersion || event.responseId) {
+      out.push({ type: 'metadata', metadata: { model: event.modelVersion, id: event.responseId } });
+    }
+    for (const part of event.candidates?.[0]?.content?.parts || []) {
+      if (part.text) out.push({ type: 'text_delta', text: part.text });
+      if (part.functionCall) {
+        const index = part.functionCall.name || String(started.size);
+        if (!started.has(index)) {
+          started.add(index);
+          out.push({ type: 'tool_start', index, id: index, name: part.functionCall.name || '' });
+        }
+        out.push({ type: 'tool_delta', index, argsChunk: JSON.stringify(part.functionCall.args || {}) });
+        out.push({ type: 'tool_end', index });
+      }
+    }
+    if (event.usageMetadata) out.push({ type: 'usage', usage: { prompt_tokens: event.usageMetadata.promptTokenCount, completion_tokens: event.usageMetadata.candidatesTokenCount, total_tokens: event.usageMetadata.totalTokenCount } });
+    const reason = event.candidates?.[0]?.finishReason;
+    if (reason) { finished = true; out.push({ type: 'done', reason: reason === 'STOP' ? 'stop' : String(reason).toLowerCase() }); }
+    return out;
+  });
+  if (!finished) yield { type: 'done', reason: 'incomplete' };
+}
+
 /** 增量拼装 tool_calls：StreamEvent[] → [{ id, name, args(对象) }] */
 export function assembleToolCalls(events) {
   const map = new Map();

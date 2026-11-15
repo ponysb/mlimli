@@ -1,3 +1,5 @@
+import FileThemeIcon from './FileThemeIcon.jsx';
+import RemoteTextEditor from './RemoteTextEditor.jsx';
 import TypesettingPreview from './TypesettingPreview.jsx';
 import { latexLanguage, typstLanguage } from './typesetting-language.mjs';
 import McpAuthorization from './McpAuthorization.jsx';
@@ -114,6 +116,8 @@ import PermissionModePopover, {
 } from "./PermissionModePopover.jsx";
 import VoiceProfilesSettings from "./VoiceProfilesSettings.jsx";
 import SpeechModelSettings from "./SpeechModelSettings.jsx";
+import TtsSettings from "./TtsSettings.jsx";
+import SpeakMessageButton from "./SpeakMessageButton.jsx";
 import TerminalWorkspace, { SshConnectionDialog } from "./TerminalWorkspace.jsx";
 import WorkspaceAddDialog from "./WorkspaceAddDialog.jsx";
 const FilmCanvas = React.lazy(() => import("./FilmCanvas.jsx"));
@@ -761,9 +765,8 @@ function App() {
     }
     if (e.type === "browser_open_required") {
       const id = e.browserId;
-      setBrowserTabs(tabs => tabs.some(tab => tab.id === id) ? tabs : [...tabs, { id, url: e.url, title: '正在加载…' }]);
-      setActiveWorkspaceTab(id);
-      setView('browser');
+      // The bridge owns navigation; this event only registers a background tab.
+      setBrowserTabs(tabs => tabs.some(tab => tab.id === id) ? tabs : [...tabs, { id, url: e.url, title: '正在加载…', agentOwned: true }]);
       return;
     }
     if (e.type === "server_connected") {
@@ -1560,10 +1563,10 @@ function App() {
     return saved;
   }
   async function probeSshHost(id) {
-    return post(`/api/ssh/connections/${id}/probe`);
+    return window.desktop?.sshProbe ? window.desktop.sshProbe(id) : post(`/api/ssh/connections/${id}/probe`);
   }
   async function trustAndConnectSsh(id, fingerprint, passphrase, password, rememberPassword) {
-    if (fingerprint) await post(`/api/ssh/connections/${id}/confirm-host-key`, { fingerprint });
+    if (fingerprint) { if(window.desktop?.sshConfirmHostKey)await window.desktop.sshConfirmHostKey({id,fingerprint});else await post(`/api/ssh/connections/${id}/confirm-host-key`, { fingerprint }); }
     if (window.desktop?.sshConnect) await window.desktop.sshConnect({ id, passphrase, password, rememberPassword });
     else await post(`/api/ssh/connections/${id}/connect`, { passphrase, password });
     await reloadSshConnections();
@@ -2251,7 +2254,7 @@ function App() {
                   {appTabOpen && <AppCenter get={get} post={post} request={appRequest} onFiles={() => openRightPanel('files')} onTerminal={openTerminal} overlayVisible={Boolean(view !== 'app-center' || error || accountOpen || (uiRequest && uiRequest.presentation !== 'inline'))} onResume={id => { setAppRequest(null); loadSession(id); }} onError={value => setError(toUiError(value, 'app_center'))} onToggle={toggleSidebar}/>}
                 </div>
                 {browserTabs.filter(tab => tab.kind !== 'film-canvas').map(tab => <div className="workspace-tab-pane" key={tab.id} hidden={view !== 'browser' || activeWorkspaceTab !== tab.id}>
-                  <BrowserWorkspace browserId={tab.id} initialUrl={tab.url} active={view === 'browser' && activeWorkspaceTab === tab.id} onFiles={() => openRightPanel('files')} onTerminal={openTerminal} onFilmCanvas={() => { setBrowserTabs(tabs => tabs.map(item => item.id === tab.id ? { ...item, kind: 'film-canvas', title: 'AI 画布', url: '' } : item)); setActiveWorkspaceTab(tab.id); setView('film-canvas'); }} onOpenApp={openSavedApp} onState={state => updateBrowserTab(tab.id, state)} onError={value => setError(toUiError(value, 'browser'))}/>
+                  <BrowserWorkspace browserId={tab.id} initialUrl={tab.url} agentOwned={tab.agentOwned} active={view === 'browser' && activeWorkspaceTab === tab.id} onFiles={() => openRightPanel('files')} onTerminal={openTerminal} onFilmCanvas={() => { setBrowserTabs(tabs => tabs.map(item => item.id === tab.id ? { ...item, kind: 'film-canvas', title: 'AI 画布', url: '' } : item)); setActiveWorkspaceTab(tab.id); setView('film-canvas'); }} onOpenApp={openSavedApp} onState={state => updateBrowserTab(tab.id, state)} onError={value => setError(toUiError(value, 'browser'))}/>
                 </div>)}
                 {workspaceTabs.map(tab => <div className="workspace-tab-pane" key={tab.id} hidden={view !== 'file' || activeWorkspaceTab !== tab.id}>
                   <PreviewWorkspace active={view === 'file' && activeWorkspaceTab === tab.id} file={tab.file} media={tab.media} workspace={tab.workspace} annotationSession={current?.id || 'new'} onCollaborate={tab.workspace?.path === activeWorkspace?.path ? send : undefined} onDirtyChange={dirty => setWorkspaceTabs(tabs => tabs.map(item => item.id === tab.id && item.dirty !== dirty ? { ...item, dirty } : item))} onClose={() => closeWorkspaceTab(tab.id)} onSaved={() => setFileRevision(x => x + 1)} onError={value => setError(toUiError(value, 'preview'))}/>
@@ -5313,6 +5316,7 @@ function Message({
         <ConversationAvatar role={user ? item.role : "assistant"} />
       )}
         {!user && <div className="message-meta"><b>{tool ? "工具结果" : runtime ? "运行时反馈" : "魔力工作台"}</b>{tool && <small>已回灌到上下文</small>}</div>}
+        {!user && !tool && !runtime && item.role === 'assistant' && text && <SpeakMessageButton text={redact(text)}/>}
       </div>
       <div className="message-body">
         <div className="message-content-surface">
@@ -5373,6 +5377,7 @@ function RunStep({ item, sessionId, onOpenMedia, onAssetAdded, live = false }) {
         <div className="message-meta">
           <b>魔力工作台</b>
         </div>
+        {!live && item.text && <SpeakMessageButton text={redact(item.text)}/>}
       </div>
       )}
       <div className="run-entry-body">
@@ -5869,6 +5874,7 @@ function TaskSummary({ item, candidates = [], onOpenFile, entryActions }) {
           {item.summaryText && (
             <div className="summary-text">
               <Markdown text={item.summaryText} />
+              <SpeakMessageButton text={redact(item.summaryText)}/>
             </div>
           )}
           {item.error && (
@@ -6878,12 +6884,7 @@ function FileMenu({
   );
 }
 
-function FileIcon({ name }) {
-  const ext = extension(name);
-  if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"].includes(ext))
-    return <FileImage size={15} />;
-  if (isCode(name)) return <FileCode2 size={15} />;
-  return <File size={15} />;
+function FileIcon({ name }) { return <FileThemeIcon name={name}/>;
 }
 
 function PreviewWorkspace({
@@ -6974,13 +6975,13 @@ function FileWorkspace({
     ),
     [markdownPreview, setMarkdownPreview] = useState(false),
     [htmlRevision, setHtmlRevision] = useState(0);
-  async function load() {
+  async function load(encoding) {
     if (!file?.path) return;
     const generation = ++fileLoadGeneration.current;
     setLoading(true);
     setData(null);
     try {
-      const d = await get(`/api/file?path=${encodeURIComponent(file.path)}`);
+      const d = await get(`/api/file?path=${encodeURIComponent(file.path)}${encoding ? `&encoding=${encoding}` : ''}`);
       if (generation !== fileLoadGeneration.current) return;
       setData(d);
       setContent(d.content || "");
@@ -7008,7 +7009,7 @@ function FileWorkspace({
   async function save() {
     if (!dirty) return;
     try {
-      const d = await post("/api/file/write", { path: file.path, content });
+      const d = await post("/api/file/write", { path: file.path, content, encoding:data?.encoding, bom:data?.bom });
       setData(d.file);
       setSaved(content);
       onSaved();
@@ -7061,6 +7062,7 @@ function FileWorkspace({
           </span>
         </div>
         <div className="file-actions">
+          {workspace?.kind==='ssh' && data?.kind==='text' && <select aria-label="远程项目文件编码" value={data.encoding||'utf-8'} onChange={e=>{if(dirty){onError(new Error('请先保存修改，再以其他编码重新打开'));return;}load(e.target.value);}}>{['utf-8','gbk','gb18030'].map(value=><option key={value} value={value}>{value.toUpperCase()}</option>)}</select>}
           {!remoteWorkspace && window.desktop?.genOfficeOpen && /\.(docx|xlsx|pptx|pdf)$/i.test(file.name) && !officeEditing && <button className="genoffice-edit-button" aria-label="编辑文档" onClick={() => setOfficeEditing(true)}><Pencil size={14} />编辑<span role="tooltip">在本地编辑文档</span></button>}
           {annotatable && !loading && !officeEditing && <div className="annotation-toolbar-slot" ref={setAnnotationToolbarTarget} />}
           <span>
@@ -7166,20 +7168,7 @@ function FilePreview({
     return <div className="markdown-file-preview"><AnnotationSurface id="markdown" label="Markdown 文档" context={content}><Markdown text={content} /></AnnotationSurface></div>;
   if (data.kind === "text")
     return (
-      <CodeMirror
-        className="code-editor"
-        value={content}
-        height="100%"
-        extensions={languageExtensions(data.name)}
-        onChange={setContent}
-        basicSetup={{
-          lineNumbers: true,
-          foldGutter: true,
-          highlightActiveLine: true,
-          autocompletion: true,
-        }}
-        theme="light"
-      />
+      <RemoteTextEditor name={data.name} value={content} onChange={setContent}/>
     );
   if (data.kind === "image")
     return (
@@ -9134,6 +9123,7 @@ function Models({ info, onSaved, onError }) {
   const [providerDialog, setProviderDialog] = useState(false),
     [modelDialog, setModelDialog] = useState(false),
     [remoteDialog, setRemoteDialog] = useState(false);
+  const [showProviderKey, setShowProviderKey] = useState(false);
   const [providerDraft, setProviderDraft] = useState(null),
     [modelDraft, setModelDraft] = useState(null),
     [customContext, setCustomContext] = useState(false);
@@ -9164,18 +9154,28 @@ function Models({ info, onSaved, onError }) {
     setRemoteDialog(false);
     setStatus("");
   }
-  function editProvider(item = null) {
-    setProviderDraft({
+  async function editProvider(item = null) {
+    const draft = {
       id: item?.id || "",
       name: item?.name || "",
       protocol: item?.protocol || "openai-chat",
-      baseUrl: item?.baseUrl || "https://api.openai.com/v1",
+      baseUrl: item?.baseUrl || (item?.protocol === "gemini" ? "https://generativelanguage.googleapis.com/v1beta" : "https://api.openai.com/v1"),
       apiKey: "",
       hasKey: Boolean(item?.hasKey),
       keyHint: item?.keyHint || "",
-    });
+    };
+    setProviderDraft(draft);
+    setShowProviderKey(false);
     setStatus("");
     setProviderDialog(true);
+    if (item?.id && item.hasKey) {
+      try {
+        const result = await get(`/api/settings/provider-key?providerId=${encodeURIComponent(item.id)}`);
+        setProviderDraft((current) => current?.id === item.id ? { ...current, apiKey: result.apiKey || "" } : current);
+      } catch (error) {
+        setStatus(error?.message || "无法读取服务商密钥");
+      }
+    }
   }
   function editModel(item = null) {
     if (item?.providerId === "mli-managed") {
@@ -9326,6 +9326,14 @@ function Models({ info, onSaved, onError }) {
     } catch (error) {
       reportError(error);
     }
+  }
+  function providerRequestPreview(draft) {
+    if (!draft) return "";
+    const raw = String(draft.baseUrl || "").trim().replace(/\/+$/, "");
+    if (!raw) return "填写 API 地址后显示完整请求地址";
+    const versioned = /\/v1(?:beta)?$/i.test(raw) ? raw : `${raw}/${draft.protocol === "gemini" ? "v1beta" : "v1"}`;
+    const endpoint = protocols.find((item) => item.id === draft.protocol)?.endpoint || (draft.protocol === "gemini" ? "/models/{model}:generateContent" : "/chat/completions");
+    return `${versioned}${endpoint}`;
   }
   return (
     <>
@@ -9586,20 +9594,18 @@ function Models({ info, onSaved, onError }) {
                 placeholder="例如 OpenAI Production"
               />
             </label>
-            <label>
+            <label className="provider-dialog-label">
               协议
               <select
                 value={providerDraft.protocol}
-                onChange={(event) =>
-                  setProviderDraft({
-                    ...providerDraft,
-                    protocol: event.target.value,
-                    baseUrl:
-                      event.target.value === "anthropic"
-                        ? "https://api.anthropic.com/v1"
-                        : providerDraft.baseUrl,
-                  })
-                }
+                onChange={(event) => {
+                  const nextProtocol = event.target.value;
+                  const knownDefaults = ["https://api.openai.com/v1", "https://api.anthropic.com/v1", "https://generativelanguage.googleapis.com/v1beta"];
+                  const nextBase = knownDefaults.includes(providerDraft.baseUrl) || !providerDraft.baseUrl.trim()
+                    ? nextProtocol === "anthropic" ? "https://api.anthropic.com/v1" : nextProtocol === "gemini" ? "https://generativelanguage.googleapis.com/v1beta" : "https://api.openai.com/v1"
+                    : providerDraft.baseUrl;
+                  setProviderDraft({ ...providerDraft, protocol: nextProtocol, baseUrl: nextBase });
+                }}
               >
                 {protocols.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -9608,7 +9614,7 @@ function Models({ info, onSaved, onError }) {
                 ))}
               </select>
             </label>
-            <label>
+            <label className="provider-dialog-label">
               API 地址
               <input
                 value={providerDraft.baseUrl}
@@ -9619,24 +9625,22 @@ function Models({ info, onSaved, onError }) {
                   })
                 }
               />
+              <small className="provider-request-preview">完整请求地址：{providerRequestPreview(providerDraft)}</small>
             </label>
-            <label>
+            <label className="provider-dialog-label">
               API Key
-              <input
-                type="password"
-                value={providerDraft.apiKey}
-                onChange={(event) =>
-                  setProviderDraft({
-                    ...providerDraft,
-                    apiKey: event.target.value,
-                  })
-                }
-                placeholder={
-                  providerDraft.hasKey
-                    ? "已配置 " + (providerDraft.keyHint || "")
-                    : "输入 API Key"
-                }
-              />
+              <div className="provider-key-input">
+                <input
+                  type={showProviderKey ? "text" : "password"}
+                  value={providerDraft.apiKey}
+                  onChange={(event) => setProviderDraft({ ...providerDraft, apiKey: event.target.value })}
+                  placeholder={providerDraft.hasKey ? "已配置 " + (providerDraft.keyHint || "") : "输入 API Key"}
+                  autoComplete="new-password"
+                />
+                <button type="button" className="provider-key-toggle" aria-label={showProviderKey ? "隐藏完整 API Key" : "显示完整 API Key"} title={showProviderKey ? "隐藏完整 API Key" : "显示完整 API Key"} onClick={() => setShowProviderKey((value) => !value)}>
+                  <Eye size={16} />
+                </button>
+              </div>
             </label>
             <div className="dialog-status">{status}</div>
             <div className="dialog-actions">
@@ -10787,6 +10791,7 @@ function SettingsPage({
       ) : tab === "voice" ? (
         <div className="page-content">
           <SpeechModelSettings />
+          <TtsSettings />
           <VoiceProfilesSettings />
         </div>
       ) : tab === "memory" ? (

@@ -1,4 +1,5 @@
 import { URL } from 'node:url';
+import { openDownload } from './download-network.mjs';
 
 const PYPI_INDEXES = [
   { id: 'aliyun-pypi', name: '阿里云 PyPI', base: 'https://mirrors.aliyun.com/pypi/simple/' },
@@ -11,6 +12,20 @@ const HF_SOURCES = [
   { id: 'hf-mirror', name: 'HF 国内镜像', base: 'https://hf-mirror.com' },
   { id: 'huggingface', name: 'Hugging Face 官方', base: 'https://huggingface.co' },
 ];
+
+// FunAudioLLM publishes the pinned CosyVoice 3 model on ModelScope as well.
+// Keep this scoped to the exact model we verify in cosyvoice-model-files.json;
+// other Hugging Face repositories may not exist on ModelScope.
+function modelScopeURLs(url) {
+  const parsed = new URL(url);
+  const match = parsed.pathname.match(/^\/([^/]+)\/([^/]+)\/resolve\/[^/]+\/(.+)$/);
+  if (!match || match[1] !== 'FunAudioLLM' || match[2] !== 'Fun-CosyVoice3-0.5B-2512') return [];
+  return [{
+    id: 'modelscope',
+    name: 'ModelScope 国内源',
+    url: `https://www.modelscope.cn/models/${match[1]}/${match[2]}/resolve/master/${match[3]}${parsed.search}`,
+  }];
+}
 
 const GITHUB_SOURCES = [
   { id: 'ghfast', name: 'GitHub 国内加速', prefix: 'https://ghfast.top/' },
@@ -26,13 +41,20 @@ function unique(items) {
 }
 
 function githubURLs(url) {
+  // codeload archives use the same immutable GitHub archive endpoint so they
+  // can share ASR's GitHub accelerators as well as the official fallback.
+  const archive = new URL(url);
+  if (archive.hostname === 'codeload.github.com') {
+    const [, owner, repo, format, revision] = archive.pathname.split('/');
+    if (format === 'zip' && revision) url = `https://github.com/${owner}/${repo}/archive/${revision}.zip`;
+  }
   return GITHUB_SOURCES.map(source => ({ id: source.id, name: source.name, url: source.prefix + url }));
 }
 
 function hfURLs(url) {
   const parsed = new URL(url);
   const path = `${parsed.pathname}${parsed.search}`;
-  return HF_SOURCES.map(source => ({ id: source.id, name: source.name, url: `${source.base}${path}` }));
+  return [...modelScopeURLs(url), ...HF_SOURCES.map(source => ({ id: source.id, name: source.name, url: `${source.base}${path}` }))];
 }
 
 function projectFromWheel(filename) {
@@ -48,14 +70,30 @@ function exactHref(html, filename, base) {
 }
 
 async function fetchWithTimeout(url, options = {}, timeout = 15000) {
-  return fetch(url, { ...options, signal: AbortSignal.timeout(timeout), redirect: 'follow' });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  let connection, reader;
+  try {
+    connection = await openDownload(url, { ...options, signal: controller.signal });
+    const response = connection.response;
+    if (options.method === 'HEAD') return new Response(null, { status: response.status, headers: response.headers });
+    const chunks = []; let bytes = 0;
+    reader = response.body?.getReader();
+    while (reader) {
+      const { done, value } = await reader.read(); if (done) break;
+      bytes += value.length; if (bytes > 16 * 1024 * 1024) throw new Error('下载索引过大'); chunks.push(value);
+    }
+    return new Response(bytes ? Buffer.concat(chunks) : null, { status: response.status, headers: response.headers });
+  } finally {
+    clearTimeout(timer); controller.abort(); await reader?.cancel().catch(() => {}); await connection?.close();
+  }
 }
 
 export async function resolveWheelSources(filename, { accelerator = 'cpu', platform = process.platform } = {}) {
   const name = String(filename);
   const cacheKey = `${name}|${accelerator}|${platform}`;
   if (wheelSourceCache.has(cacheKey)) return wheelSourceCache.get(cacheKey);
-  const pending = resolveWheelSourcesUncached(name, { accelerator, platform });
+  const pending = resolveWheelSourcesUncached(name, { accelerator, platform }).then(sources => { if (!sources.length) wheelSourceCache.delete(cacheKey); return sources; }).catch(error => { wheelSourceCache.delete(cacheKey); throw error; });
   wheelSourceCache.set(cacheKey, pending);
   return pending;
 }

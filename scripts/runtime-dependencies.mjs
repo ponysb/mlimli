@@ -33,7 +33,7 @@ function runtimeSources(root) {
       visit(path.join(target, entry.name), childRelative);
     }
   }
-  for (const entry of ['server.mjs', 'core', 'cli', 'plugins', 'scripts/setup-windows-sandbox.mjs']) visit(path.join(root, entry), entry);
+  for (const entry of ['server.mjs', 'core', 'cli', 'plugins', 'shared', 'scripts/setup-windows-sandbox.mjs']) visit(path.join(root, entry), entry);
   return files;
 }
 

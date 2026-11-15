@@ -10,7 +10,7 @@ function normalizeAddress(value) {
 
 const EDGE_EXTENSION_STORE = 'https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home';
 
-export default function BrowserWorkspace({ browserId, initialUrl = '', active, onFiles, onTerminal, onFilmCanvas, onOpenApp, onState, onError }) {
+export default function BrowserWorkspace({ browserId, initialUrl = '', agentOwned = false, active, onFiles, onTerminal, onFilmCanvas, onOpenApp, onState, onError }) {
   const [address, setAddress] = useState(initialUrl), [page, setPage] = useState(null), [apps, setApps] = useState([]), [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(null), [extensions, setExtensions] = useState([]), [zoom, setZoom] = useState(1), [findOpen, setFindOpen] = useState(false), [findText, setFindText] = useState('');
   const [history, setHistory] = useState([]), [downloads, setDownloads] = useState([]), [menuNotice, setMenuNotice] = useState('');
@@ -44,16 +44,17 @@ export default function BrowserWorkspace({ browserId, initialUrl = '', active, o
   // Changing a toolbar menu must never call openUrl again, otherwise Chromium
   // starts a second navigation and can report ERR_NETWORK_CHANGED.
   useEffect(() => {
-    if (!active || !supported || !page?.url) return undefined;
+    if (!active || !supported || !(page?.url || initialUrl)) return undefined;
     let ended = false;
-    desktop.openUrl({ browserId, url: page.url }).then(state => {
-      if (!ended && state?.url && state.url !== page.url) { setPage(state); setAddress(state.url); onState?.(state); }
+    desktop.openUrl({ browserId, url: page?.url || initialUrl, activateOnly: agentOwned || Boolean(page?.url) }).then(state => {
+      if (!ended && state) { setPage(state); if (state.url) setAddress(state.url); onState?.(state); }
     }).catch(fail);
     return () => { ended = true; };
   }, [active, supported, browserId]);
 
   useEffect(() => {
-    if (!active || !supported || !surface.current || !page?.url) {
+    if (!active) return undefined;
+    if (!supported || !surface.current || !page?.url) {
       desktop?.setAppBrowserBounds?.(null).catch(() => {});
       return undefined;
     }
@@ -71,11 +72,6 @@ export default function BrowserWorkspace({ browserId, initialUrl = '', active, o
     const timer = window.setInterval(update, 120); update();
     return () => { ended = true; clearInterval(timer); observer.disconnect(); window.removeEventListener('resize', update); desktop.setAppBrowserBounds(null).catch(() => {}); };
   }, [active, supported, browserId, Boolean(page?.url), menu, findOpen]);
-
-  useEffect(() => {
-    if (!active || !initialUrl || page?.url || !supported) return;
-    open(initialUrl);
-  }, [active, initialUrl, supported]);
 
   useEffect(() => {
     if (!pickerActive || !supported || !page?.url) return undefined;

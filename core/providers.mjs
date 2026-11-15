@@ -4,6 +4,7 @@ export const PROTOCOLS = [
   { id: 'openai-chat', name: 'OpenAI Chat Completions', endpoint: '/chat/completions' },
   { id: 'openai-responses', name: 'OpenAI Responses', endpoint: '/responses' },
   { id: 'anthropic', name: 'Anthropic Messages', endpoint: '/messages' },
+  { id: 'gemini', name: 'Google Gemini', endpoint: '/models/{model}:generateContent' },
 ];
 
 export function createId(prefix) {
@@ -17,10 +18,12 @@ export function keyHint(key) {
 }
 
 export function defaultBaseUrl(protocol) {
-  return protocol === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1';
+  if (protocol === 'anthropic') return 'https://api.anthropic.com/v1';
+  if (protocol === 'gemini') return 'https://generativelanguage.googleapis.com/v1beta';
+  return 'https://api.openai.com/v1';
 }
 
 export function normalizeProtocol(value) {
   if (value === 'mock' || PROTOCOLS.some((item) => item.id === value)) return value;
-  return value === 'anthropic' ? 'anthropic' : 'openai-chat';
+  return value === 'anthropic' ? 'anthropic' : value === 'gemini' ? 'gemini' : 'openai-chat';
 }

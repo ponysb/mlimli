@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parentPort } from 'node:worker_threads';
+import { cachedMediaTokens, estimateValueTokens } from './context-budget.mjs';
 import { Session } from './session.mjs';
 import { visibleSessionEntries } from './session-deletion.mjs';
 
@@ -38,7 +39,7 @@ function stripInlineMedia(value) {
   if (!value || typeof value !== 'object') return value;
   const result = {};
   for (const [key, item] of Object.entries(value)) {
-    if (key === 'dataUrl' && typeof item === 'string' && item.startsWith('data:')) { result.__mliInlineMedia = true; continue; }
+    if (key === 'dataUrl' && typeof item === 'string' && item.startsWith('data:')) { result.__mliInlineMedia = true; result[cachedMediaTokens] = estimateValueTokens(value); continue; }
     result[key] = stripInlineMedia(item);
   }
   return result;

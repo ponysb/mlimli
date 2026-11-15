@@ -1,34 +1,10 @@
 // plugins/computer-use —— 桌面操作插件（仅 Windows，L3 敏感操作）
 // Node 不直接碰 GUI：全部通过 PowerShell 脚本桥接（System.Drawing 截图 / user32 鼠标键盘 / UIA 控件树）
-// 使用守则：能走 API 就不走 GUI；UIA 文本定位优先于像素坐标；每步操作后截图验证。
+// 使用守则：能走 API 就不走 GUI；UIA 文本定位优先于像素坐标；每步操作后通过 UIA 或截图验证。
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { powershell } from './process.mjs';
 import { agentDataDir, resolveInWorkspace } from '../../core/paths.mjs';
-
-function powershell(script) {
-  return new Promise((resolve, reject) => {
-    const file = path.join(os.tmpdir(), `mli-agent-dt-${Date.now()}-${Math.random().toString(36).slice(2)}.ps1`);
-    fs.writeFileSync(file, '\uFEFF[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false\n' + script, 'utf8');
-    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file], { windowsHide: true });
-    let out = [], err = [];
-    child.stdout.on('data', (d) => out.push(d));
-    child.stderr.on('data', (d) => err.push(d));
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; try { child.kill(); } catch {} }, 60000);
-    child.on('error', error => { clearTimeout(timer); fs.unlink(file, () => {}); reject(error); });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      fs.unlink(file, () => {});
-      const stdout = Buffer.concat(out).toString('utf8').trim();
-      const stderr = Buffer.concat(err).toString('utf8').trim();
-      if (timedOut) reject(new Error('computer use 操作超时（60 秒）'));
-      else if (code === 0) resolve(stdout);
-      else reject(new Error(stderr || stdout || `powershell 退出码 ${code}`));
-    });
-  });
-}
 
 const psq = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
@@ -103,13 +79,17 @@ Write-Output 'OK 已输入文本'`,
   read_screen: (depth) => `$ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$script:visited = 0
+$script:truncated = $false
 $f = $null
 try { $f = [System.Windows.Automation.AutomationElement]::FocusedElement } catch {}
-if (-not $f) { $f = [System.Windows.Automation.AutomationElement]::RootElement }
+if (-not $f) { throw '无法读取聚焦窗口，请先 focus_window 聚焦目标窗口或使用 screenshot；不会扫描整个桌面' }
 else {
   $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
   $current = $f
   while ($current -and $current.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window) {
+    if ($timer.ElapsedMilliseconds -ge 4000) { break }
     $parent = $walker.GetParent($current)
     if (-not $parent -or $parent -eq [System.Windows.Automation.AutomationElement]::RootElement) { break }
     $current = $parent
@@ -117,8 +97,11 @@ else {
   if ($current) { $f = $current }
 }
 function Walk($e, $d) {
+  if ($script:visited -ge 300 -or $timer.ElapsedMilliseconds -ge 4000) { $script:truncated = $true; return }
+  $script:visited++
   try {
     $n = $e.Current.Name
+    if ($n -and $n.Length -gt 300) { $n = $n.Substring(0,300) }
     $t = $e.Current.ControlType.ProgrammaticName -replace 'ControlType.', ''
     $rect = $e.Current.BoundingRectangle
     $pos = ''
@@ -126,12 +109,19 @@ function Walk($e, $d) {
     if (-not $n) { $n = '(无名称)' }
     Write-Output (('  ' * $d) + '[' + $t + '] ' + $n + $pos)
     if ($d -lt ${depth}) {
-      $kids = $e.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
-      foreach ($k in $kids) { Walk $k ($d + 1) }
+      $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+      $k = $walker.GetFirstChild($e)
+      while ($k) {
+        if ($script:visited -ge 300 -or $timer.ElapsedMilliseconds -ge 4000) { $script:truncated = $true; break }
+        Walk $k ($d + 1)
+        if ($script:truncated) { break }
+        $k = $walker.GetNextSibling($k)
+      }
     }
   } catch {}
 }
-Walk $f 0`,
+Walk $f 0
+if ($script:truncated) { Write-Output '[控件树达到 300 节点或 4 秒读取上限，请聚焦更小范围或使用截图]' }`,
 
   key_tap: (key) => `$ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -144,6 +134,10 @@ function escapeSendKeys(text) {
   return String(text).replace(/([+^%~(){}[\]])/g, '{$1}');
 }
 
+function desktopOptions(ctx = {}, timeoutMs) {
+  return { signal: ctx.signal, timeoutMs: Math.min(Number(ctx.timeoutMs) > 0 ? Number(ctx.timeoutMs) : timeoutMs, timeoutMs) };
+}
+
 export default async function setup(ctx) {
   if (process.platform !== 'win32') {
     ctx.log('非 Windows 平台，computer use 插件工具不可用（跳过注册）');
@@ -152,14 +146,14 @@ export default async function setup(ctx) {
 
   const command = {
     description: '操作系统界面或原生桌面软件；网页任务使用内置浏览器',
-    template: '先核对用户目标：网页及应用台中的网页应用使用内置浏览器 app_* 工具，不进入桌面循环；只有用户明确要求操作系统界面、桌面软件或外部浏览器时，才按桌面操作技能执行，先 screenshot 与 read_screen，能走 API/office_* 就不要点 GUI。用户目标：{{args}}。每步桌面动作后截图验证。',
+    template: '先核对用户目标：普通网页使用 open_url/browser_*；应用台中的已保存应用使用 app_*，不进入桌面循环；只有用户明确要求操作系统界面、桌面软件或外部浏览器时，才按桌面操作技能执行，先 screenshot 与 read_screen，能走 API/office_* 就不要点 GUI。用户目标：{{args}}。每个改变界面的桌面动作后用 read_screen 或 screenshot 验证；DOM/UIA 已能确认结果时不重复截图。工具超时后先核对界面，不能盲目重放点击或输入。',
   };
   ctx.registerCommand('/computer-use', command);
   ctx.registerCommand('/desktop', { ...command, description: 'computer use 桌面操作（兼容旧命令）' });
 
   ctx.registerTool({
     name: 'screenshot',
-    description: '截取宿主整个屏幕为 PNG，用于用户明确要求的桌面任务。网页及应用台任务使用内置浏览器 app_*，不以本工具作为网页操作失败的自动替代路径。坐标体系与 mouse_click 一致（物理像素）。',
+    description: '截取宿主整个屏幕为 PNG，用于用户明确要求的桌面任务。普通网页使用 open_url/browser_*，应用台使用 app_*，不以本工具作为网页操作失败的自动替代路径。坐标体系与 mouse_click 一致（物理像素）。',
     parameters: { type: 'object', properties: {} },
     permission: 'L3',
     capability: 'desktop',
@@ -167,7 +161,7 @@ export default async function setup(ctx) {
       const dir = path.join(agentDataDir(), 'screenshots');
       fs.mkdirSync(dir, { recursive: true });
       const out = path.join(dir, `shot-${Date.now()}.png`);
-      const info = await powershell(SCRIPTS.screenshot(out));
+      const info = await powershell(SCRIPTS.screenshot(out), desktopOptions(ctx, 12000));
       const b64 = fs.readFileSync(out).toString('base64');
       const dataUrl = `data:image/png;base64,${b64}`;
       return { content: `截图完成（${info}），已保存 ${path.relative(process.cwd(), out)}`, image: dataUrl, ui: { kind: 'image', dataUrl, title: '屏幕截图' } };
@@ -180,8 +174,8 @@ export default async function setup(ctx) {
     parameters: { type: 'object', properties: {} },
     permission: 'L0',
     capability: 'desktop',
-    async run() {
-      const out = await powershell(SCRIPTS.list_windows());
+    async run(_args, ctx) {
+      const out = await powershell(SCRIPTS.list_windows(), desktopOptions(ctx, 8000));
       return { content: out || '(没有可见窗口)' };
     },
   });
@@ -191,13 +185,14 @@ export default async function setup(ctx) {
     description: '读取当前聚焦窗口的 UI 控件树（UIA）：控件类型+文本。用于精确定位按钮/输入框，优先于像素坐标点击。',
     parameters: {
       type: 'object',
-      properties: { depth: { type: 'number', description: '遍历深度（默认 5，最大 8）' } },
+      properties: { depth: { type: 'number', description: '遍历深度（默认 4，最大 8）；最多 300 节点及 4 秒遍历' } },
     },
     permission: 'L3',
     capability: 'desktop',
-    async run({ depth }) {
-      const out = await powershell(SCRIPTS.read_screen(Math.min(Math.max(depth ?? 5, 1), 8)));
-      return { content: out ? out.split('\n').slice(0, 300).join('\n') : '(窗口无文本控件)' };
+    async run({ depth }, ctx) {
+      const level = Number.isFinite(Number(depth)) ? Math.min(Math.max(Math.floor(Number(depth)), 1), 8) : 4;
+      const out = await powershell(SCRIPTS.read_screen(level), desktopOptions(ctx, 10000));
+      return { content: out ? out.split('\n').slice(0, 301).join('\n') : '(窗口无文本控件)' };
     },
   });
 
@@ -213,9 +208,9 @@ export default async function setup(ctx) {
     },
     permission: 'L3',
     capability: 'desktop',
-    async run({ title, pid }) {
+    async run({ title, pid }, ctx) {
       if (!title && !pid) throw new Error('需要 title 或 pid');
-      return { content: await powershell(SCRIPTS.focus_window(title ?? '', pid)) };
+      return { content: await powershell(SCRIPTS.focus_window(title ?? '', pid), desktopOptions(ctx, 8000)) };
     },
   });
 
@@ -232,8 +227,9 @@ export default async function setup(ctx) {
     },
     permission: 'L3',
     capability: 'desktop',
-    async run({ x, y, double: dbl }) {
-      return { content: await powershell(SCRIPTS.mouse_click(Math.round(x), Math.round(y), !!dbl)) };
+    async run({ x, y, double: dbl }, ctx) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('坐标必须为有效数字');
+      return { content: await powershell(SCRIPTS.mouse_click(Math.round(x), Math.round(y), !!dbl), desktopOptions(ctx, 8000)) };
     },
   });
 
@@ -250,8 +246,9 @@ export default async function setup(ctx) {
     },
     permission: 'L3',
     capability: 'desktop',
-    async run({ text, raw }) {
-      return { content: await powershell(SCRIPTS.type_text(raw ? text : escapeSendKeys(text))) };
+    async run({ text, raw }, ctx) {
+      if (typeof text !== 'string' || text.length > 10000) throw new Error('桌面输入文本须为 10000 字符以内的字符串');
+      return { content: await powershell(SCRIPTS.type_text(raw ? text : escapeSendKeys(text)), desktopOptions(ctx, 12000)) };
     },
   });
 
@@ -261,8 +258,9 @@ export default async function setup(ctx) {
     parameters: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
     permission: 'L3',
     capability: 'desktop',
-    async run({ key }) {
-      return { content: await powershell(SCRIPTS.key_tap(key)) };
+    async run({ key }, ctx) {
+      if (typeof key !== 'string' || key.length > 200) throw new Error('按键序列过长或无效');
+      return { content: await powershell(SCRIPTS.key_tap(key), desktopOptions(ctx, 8000)) };
     },
   });
 }

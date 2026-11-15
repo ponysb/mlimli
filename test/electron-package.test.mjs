@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import { exportClient } from '../scripts/export-client.mjs';
@@ -17,7 +17,7 @@ const startRuntime = options => spawnRuntime({ ...options, environment: { MLI_AC
 
 function temporary(context) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mli-electron-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return directory;
 }
 
@@ -94,6 +94,10 @@ test('Windows staging only contains public runtime files and no private services
   fs.copyFileSync(path.join(ROOT, 'react', 'public', 'branding', 'logo.png'), path.join(source, 'dist', 'branding', 'logo.png'));
   const stage = stageWindowsClient({ root: source, output: path.join(directory, 'package') });
   const record = JSON.parse(fs.readFileSync(path.join(stage.destination, 'PACKAGE-MANIFEST.json')));
+  const runtimeRequire = createRequire(path.join(stage.runtimeDirectory, 'package.json'));
+  assert.equal(runtimeRequire('iconv-lite/package.json').version, '0.7.0');
+  // Load the native DLL in a child so Windows releases it before cleanup.
+  assert.equal(execFileSync(process.execPath, ['-e', "process.stdout.write(typeof require('@napi-rs/keyring').AsyncEntry)"], { cwd: stage.runtimeDirectory, windowsHide: true, encoding: 'utf8' }), 'function');
   for (const file of record.files) {
     assert.doesNotMatch(file, /(?:^|\/)(?:server|website|node_modules|\.agent|\.agents|workspace|logs)\//);
     assert.doesNotMatch(file, /(?:^|\/)(?:config\.json|account-session\.json|\.env)(?:$|\.)/);

@@ -24,6 +24,8 @@ const components = new Function('React', 'icons', 'primaryTaskArtifact', 'splitC
   const { ${iconNames.join(', ')} } = icons;
   const Markdown = ({ text }) => React.createElement('p', null, text);
   const MessageMedia = () => null;
+  const SpeakMessageButton = () => null;
+  const redact = (text) => text;
   const ComposerReferences = () => null;
   const FileIcon = () => React.createElement('span', null, 'file');
   const Tool = ({ item }) => React.createElement('div', { className: 'tool-fixture' }, item.name, item.content);

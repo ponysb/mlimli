@@ -9,10 +9,11 @@ import clientEnvironment from '../core/client-env.cjs';
 import runtime from '../electron/runtime.cjs';
 import { exportClient } from '../scripts/export-client.mjs';
 import { bundleCompatibility } from '../scripts/package-win.mjs';
+import { copyTerminalDependencies } from '../scripts/terminal-package.mjs';
 
 function fixture(context) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mli-env-test-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const root = path.join(directory, 'runtime');
   const data = path.join(directory, 'user-data');
   fs.mkdirSync(root);
@@ -63,9 +64,10 @@ test('packaging reads only public keys, validates addresses, and never carries s
   assert.doesNotThrow(() => clientEnvironment.loadClientEnvironment({ runtimeRoot: root, env: {} }));
 });
 
-test('isolated source desktop loads root .env and packaged runtime loads public defaults without node_modules', async context => {
+test('isolated source desktop loads root .env and packaged runtime loads public defaults with isolated dependencies', async context => {
   const { directory, root, data } = fixture(context);
   exportClient({ output: root });
+  copyTerminalDependencies(root);
   const stage = { appDirectory: path.join(directory, 'app'), runtimeDirectory: root };
   fs.mkdirSync(path.join(stage.appDirectory, 'electron'), { recursive: true });
   await bundleCompatibility(stage);

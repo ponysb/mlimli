@@ -26,7 +26,7 @@ npm run dist:win
 
 构建开始前会逐项核对 `package-lock.json` 中的全部非可选包；staging 后会从实际发布源码提取第三方模块引用，确认它们只能从成品自身的 `resources/client/node_modules` 解析，禁止借用项目上级目录的开发依赖。最终解包验证会使用随包 Node 实际导入全部客户端运行时依赖，并检查 Windows 沙箱 helper。任一检查失败都不会发布本次安装包；此时 `release/` 中已有文件是旧产物，不得作为本次构建上传。
 
-只生成现代调试解包目录：`npm run pack:win`；兼容版：`node scripts/package-win.mjs --legacy --dir`。调试目录或失败构建的缓存会保留，命令输出其绝对路径，供检查；它们不会进入 `release/`。首次构建可能需要下载经过官方 SHA-256 校验的 Electron 22 ia32 和 NSIS 等工具。
+只生成现代调试解包目录：`npm run pack:win`；兼容版：`node scripts/package-win.mjs --legacy --dir`。调试目录或失败构建的缓存会保留，命令输出其绝对路径，供检查；它们不会进入 `release/`。首次构建可能需要下载经过官方 SHA-256 校验的 Electron 22 ia32 和 NSIS 等工具。打包器还会按锁文件版本和完整性哈希补齐目标架构的系统钥匙串原生库（npm 在 x64 主机默认跳过 ia32 可选包）。
 
 兼容版前端目标为 Chromium 108，补齐标准 Web API；主进程和本地服务补齐 Node 16 的 Fetch、Web Streams、FormData 与数组 API，并用旧版 ESM loader 适配下载插件。兼容依赖编译进客户端，不依赖最终用户的 Node.js 或 node_modules。
 

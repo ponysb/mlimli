@@ -18,7 +18,7 @@ function run(command, args, cwd, env = process.env) {
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} 执行失败（${result.status ?? 'unknown'}）`);
 }
 
-function buildCurrentPlatform(directory, root) {
+export function buildCurrentPlatform(directory, root, { runCommand = run } = {}) {
   const source = path.join(root, 'vendor/genoffice');
   if (!fs.existsSync(path.join(source, 'package.json')) || !fs.existsSync(path.join(source, 'package-lock.json'))) {
     throw new Error('缺少 vendor/genoffice 源码。请按 docs/GENOFFICE.md 恢复固定提交后重试；当前没有已发布的 MLI 编辑器组件下载源。');
@@ -28,10 +28,12 @@ function buildCurrentPlatform(directory, root) {
   const dependenciesReady = fs.existsSync(vite) && spawnSync(process.execPath, [vite, '--version'], { cwd: source, stdio: 'ignore', windowsHide: true }).status === 0;
   if (!dependenciesReady) {
     console.log('正在为当前平台安装 GenOffice npm 依赖（仅 vendor/genoffice）...');
-    run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--ignore-scripts'], source);
+    // Keep preparation independent of shared npm caches left owned by root.
+    const npmCache = path.join(root, '.cache/npm');
+    runCommand(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--ignore-scripts', '--cache', npmCache], source);
   }
   console.log(`未找到 GenOffice ${process.platform}-${process.arch} 缓存，正在本机构建...`);
-  run(process.execPath, ['scripts/build-genoffice.mjs'], root, { ...process.env, GENOFFICE_OUTPUT: directory });
+  runCommand(process.execPath, ['scripts/build-genoffice.mjs'], root, { ...process.env, GENOFFICE_OUTPUT: directory });
 }
 
 export function ensureGenOffice({ root = projectRoot, platform = process.platform, arch = process.arch, build = buildCurrentPlatform, probe = probeSheetsNative, log = console.log } = {}) {

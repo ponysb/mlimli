@@ -29,8 +29,9 @@ function createSshCredentialVault({ safeStorage, dataRoot }) {
   return { available, save, read, remove, has: c => available() && Boolean(read(c)) };
 }
 
-function registerSshCredentials({ ipcMain, safeStorage, dataRoot, getWindow, getServerUrl, request = fetch }) {
-  const vault = createSshCredentialVault({ safeStorage, dataRoot });
+function registerSshCredentials({ ipcMain, safeStorage, dataRoot, getWindow, getServerUrl, request = fetch, nativeVault = false }) {
+  const legacy = createSshCredentialVault({ safeStorage, dataRoot });
+  const vault = nativeVault ? require('./ssh-system-vault.cjs').createSystemSshVault({dataRoot,legacy}) : legacy;
   async function api(route, body, method) {
     const response = await request(`${getServerUrl()}/api/ssh/connections${route}`, { method: method || (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
     const result = await response.json();
@@ -46,32 +47,55 @@ function registerSshCredentials({ ipcMain, safeStorage, dataRoot, getWindow, get
   }
   handle('ssh-credential-status', async () => {
     const { connections } = await api('');
-    return { available: vault.available(), savedIds: connections.filter(c => { try { return vault.has(c); } catch { return false; } }).map(c => c.id) };
+    const saved = await Promise.all(connections.map(async c => {try{return await vault.has(c) ? c.id : null;}catch{return null;}}));
+    return { available: vault.available(), savedIds: saved.filter(Boolean) };
   });
-  handle('ssh-save-connection', async ({ password, rememberPassword, ...configuration }) => {
+  handle('ssh-save-connection', async ({ password, proxyPassword, rememberPassword, ...configuration }) => {
     if (rememberPassword && !vault.available()) throw new Error('系统安全存储不可用，密码未保存');
     const result = await api('', configuration);
-    if (rememberPassword && password) vault.save(result.connection, password);
-    else if (rememberPassword === false || result.connection.authMode !== 'password') vault.remove(result.connection.id);
+    if (rememberPassword && password) await vault.save(result.connection, password);
+    else if (rememberPassword === false || result.connection.authMode !== 'password') await vault.remove(result.connection.id);
+    if(proxyPassword !== undefined && result.connection.proxy) {
+      const proxy=result.connection.proxy;
+      const credential={id:result.connection.id+'-proxy',host:proxy.host,port:proxy.port,username:proxy.username||'',authMode:'password'};
+      if(proxyPassword)await vault.save(credential,proxyPassword);else await vault.remove(credential.id);
+    }
     return result.connection;
   });
+  async function proxyAuth(id) {
+    const {connections}=await api('');const connection=connections.find(c=>c.id===id);
+    if(!connection)throw new Error('SSH 连接不存在');
+    const proxy=connection.proxy;
+    const credentials={};
+    for(const hopId of connection.jumpConnectionIds||[]){const hop=connections.find(c=>c.id===hopId);if(hop?.authMode==='password'){const password=await vault.read(hop);if(password)credentials[hopId]={password};}}
+    return {credentials,...(proxy?.username ? {proxyPassword:await vault.read({id:id+'-proxy',...proxy,authMode:'password'})} : {})};
+  }
+  handle('ssh-probe',async id=>api(`/${id}/probe`,await proxyAuth(id)));
+  handle('ssh-confirm-host-key',async ({id,fingerprint})=>api(`/${id}/confirm-host-key`,{fingerprint,...await proxyAuth(id)}));
   handle('ssh-connect', async ({ id, password, passphrase, rememberPassword }) => {
     if (!/^[\w-]{1,80}$/.test(id)) throw new Error('无效 SSH 连接');
     const { connections } = await api('');
     const connection = connections.find(c => c.id === id);
     if (!connection) throw new Error('SSH 连接不存在');
     if (connection.authMode === 'password') {
-      password = password || vault.read(connection);
+      password = password || await vault.read(connection);
       if (rememberPassword && !vault.available()) throw new Error('系统安全存储不可用，密码未保存');
     }
-    await api(`/${id}/connect`, { password, passphrase });
-    if (connection.authMode === 'password' && rememberPassword && password) vault.save(connection, password);
-    if (rememberPassword === false) vault.remove(id);
+    const credentials={};
+    for(const hopId of connection.jumpConnectionIds || []) {
+      const hop=connections.find(c=>c.id===hopId);
+      if(hop?.authMode==='password'){const saved=await vault.read(hop);if(saved)credentials[hopId]={password:saved};}
+    }
+    let proxyPassword;
+    if(connection.proxy?.username)proxyPassword=await vault.read({id:id+'-proxy',...connection.proxy,authMode:'password'});
+    await api(`/${id}/connect`, { password, passphrase, credentials, proxyPassword });
+    if (connection.authMode === 'password' && rememberPassword && password) await vault.save(connection, password);
+    if (rememberPassword === false) await vault.remove(id);
     return { id, connected: true };
   });
   handle('ssh-delete-connection', async id => {
     if (!/^[\w-]{1,80}$/.test(id)) throw new Error('无效 SSH 连接');
-    const result = await api(`/${id}`, undefined, 'DELETE'); vault.remove(id); return result;
+    const result = await api(`/${id}`, undefined, 'DELETE'); await vault.remove(id); await vault.remove(id+'-proxy'); return result;
   });
 }
 module.exports = { createSshCredentialVault, registerSshCredentials };

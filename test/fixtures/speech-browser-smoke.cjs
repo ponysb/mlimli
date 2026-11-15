@@ -17,7 +17,7 @@ app.whenReady().then(async () => {
   const { url } = await instance.ready;
   const { MODELS } = await import('../../plugins/local-speech/models.mjs');
   const choices = MODELS.map(model => ({ ...model, supported: true, installed: true, totalDownloadMB: model.downloadMB + 162, recommended: model.id === 'paraformer', platformNote: '测试平台' })).sort((a, b) => Number(b.recommended) - Number(a.recommended));
-  const win = new BrowserWindow({ show: false, width: 1440, height: 1000, webPreferences: { offscreen: true, autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false } });
+  const win = new BrowserWindow({ frame: false, show: false, width: 1440, height: 1000, webPreferences: { offscreen: true, autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false } });
   const evaluate = async source => { try { return await win.webContents.executeJavaScript(source, true); } catch (error) { console.error('RENDERER SCRIPT:', source); console.error(await win.webContents.executeJavaScript('document.body.innerText')); throw error; } };
   win.webContents.on('console-message', event => { if (event.level === 'error') console.error(event.message); });
   const waitFor = async condition => {
@@ -62,6 +62,8 @@ app.whenReady().then(async () => {
         meta.segments.push(...segments); meta.rememberableSpeakers = ['speaker-1']; return result({ segments, partial: '正在转写', speaker: 'speaker-1', speaking: true, rememberableSpeakers: ['speaker-1'] });
       }
       if (url.endsWith('/media')) { log.media.push({ size: options.body.size, type: options.body.type, mode: meta.mode }); meta.mediaBytes += options.body.size; return result({ ok: true }); }
+      if (url.endsWith('/pause')) { meta.state = 'paused'; return result(meta); }
+      if (url.endsWith('/resume')) { meta.state = 'recording'; return result(meta); }
       if (url.endsWith('/finish')) { if (meta.kind === 'dictation') await new Promise(resolve => setTimeout(resolve, 600)); if (meta.state !== 'finished') meta.segments.push({ id: 2, text: '会议结束', speaker: 'speaker-1', start: 1, end: 2 }); meta.state = 'finished'; return result(meta); }
       if (options.method === 'PATCH') { const body = JSON.parse(options.body); log.patches.push(body); Object.assign(meta, body); return result(meta); }
       return result(meta);
@@ -232,6 +234,9 @@ app.whenReady().then(async () => {
   await evaluate("document.querySelector('[aria-label=\"关闭录制来源选择\"]').click(); __speechSmoke.cameraFailure=false;");
   await waitFor("Boolean(document.querySelector('#meeting-dialog'))");
   await evaluate("document.querySelector('[aria-label=\"关闭面板\"]').click()");
+  // Mirror the desktop titlebar behind a body-level meeting portal. Chromium
+  // retains its drag hit region unless it is explicitly disabled by the overlay.
+  await evaluate(`(() => { const header=document.createElement('header'); header.className='desktop-titlebar'; header.dataset.fixture='true'; Object.assign(header.style,{position:'fixed',top:'0',left:'0',right:'0'}); document.body.appendChild(header); })()`);
   for (const label of ['语音会议', '屏幕会议', '摄像头会议']) {
     await evaluate("document.querySelector('[aria-label=\"语音输入与会议录制\"]').click()");
     await waitFor("Boolean(document.querySelector('#meeting-dialog'))");
@@ -250,6 +255,17 @@ app.whenReady().then(async () => {
       await evaluate("document.querySelector('.capture-picker .primary-action').click()");
     }
     await waitFor("Boolean(document.querySelector('.meeting-workspace'))");
+    if (!await evaluate("getComputedStyle(document.querySelector('.desktop-titlebar')).getPropertyValue('-webkit-app-region') === 'no-drag' && getComputedStyle(document.querySelector('[aria-label=\"返回工作台\"]')).getPropertyValue('-webkit-app-region') === 'no-drag'")) throw new Error('Meeting controls are covered by a window drag region');
+    const activeId = await evaluate('__speechSmoke.sessions.at(-1).id');
+    const backPoint = await evaluate("(() => {const r=document.querySelector('[aria-label=\"返回工作台\"]').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()");
+    win.webContents.sendInputEvent({type:'mouseMove',...backPoint});
+    win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...backPoint});
+    win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...backPoint});
+    await waitFor("!document.querySelector('.meeting-workspace')");
+    if (!await evaluate("__speechSmoke.sessions.at(-1).state === 'recording' && getComputedStyle(document.querySelector('.desktop-titlebar')).getPropertyValue('-webkit-app-region') === 'drag'")) throw new Error('Returning must keep the meeting alive and restore titlebar drag');
+    await evaluate("document.querySelector('.voice-button').click()");
+    await waitFor("Boolean(document.querySelector('.meeting-workspace'))");
+    if (await evaluate('__speechSmoke.sessions.at(-1).id') !== activeId) throw new Error('Returning to an active meeting changed its identity');
     if (label !== '语音会议') await waitFor("Boolean(document.querySelector('.meeting-media-preview video')?.srcObject?.getVideoTracks().length)");
     await waitFor("Boolean(document.querySelector('.meeting-finish'))");
     await waitFor("Boolean(document.querySelector('[aria-label=\"说话人 1姓名\"]'))");
@@ -259,10 +275,29 @@ app.whenReady().then(async () => {
     await evaluate("document.querySelector('.voice-remember').click()");
     await waitFor("document.body.innerText.includes('已记住 小李')");
     await delay(1100);
+    await evaluate("document.querySelector('.meeting-pause').click()");
+    await waitFor("document.querySelector('.meeting-pause')?.textContent.includes('继续会议')");
+    const paused = await evaluate("({pcm:__speechSmoke.pcmBytes,media:__speechSmoke.media.length,timer:document.querySelector('.meeting-timer-card strong').textContent,id:__speechSmoke.sessions.at(-1).id,count:__speechSmoke.sessions.length})");
+    await delay(1300);
+    const still = await evaluate("({pcm:__speechSmoke.pcmBytes,media:__speechSmoke.media.length,timer:document.querySelector('.meeting-timer-card strong').textContent,id:__speechSmoke.sessions.at(-1).id,count:__speechSmoke.sessions.length})");
+    if (JSON.stringify(paused) !== JSON.stringify(still)) throw new Error('Paused meeting continued recording: '+JSON.stringify({paused,still}));
+    fs.mkdirSync(path.join(root, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'logs', 'meeting-paused.png'), (await win.webContents.capturePage()).toPNG());
+    await evaluate("document.querySelector('.meeting-pause').click()");
+    await waitFor("document.querySelector('.meeting-pause')?.textContent.includes('暂停会议')");
+    await waitFor(`__speechSmoke.pcmBytes > ${paused.pcm} && __speechSmoke.media.length > ${paused.media}`);
+    if (!await evaluate(`__speechSmoke.sessions.at(-1).id === ${JSON.stringify(paused.id)} && __speechSmoke.sessions.length === ${paused.count}`)) throw new Error('Resume created a new meeting');
+    // Ending while paused must also save the final native media chunk.
+    await evaluate("document.querySelector('.meeting-pause').click()");
+    await waitFor("document.querySelector('.meeting-pause')?.textContent.includes('继续会议')");
     await evaluate("document.querySelector('.meeting-finish').click()");
     await waitFor("document.body.innerText.includes('导出逐字稿') && document.querySelector('.meeting-workspace')");
     if (!await evaluate("document.querySelector('.meeting-transcript').innerText.includes('项目由小李负责') && document.querySelector('.meeting-transcript').innerText.includes('会议结束')")) throw new Error('Finishing a meeting hid the saved transcript');
     await evaluate("document.querySelector('[aria-label=\"返回工作台\"]').click()");
+  }
+  if (process.argv.includes('--meeting-pause')) {
+    console.log('Passed native pause/resume and finish-while-paused for audio, screen and camera; PCM, media and timer freeze, same session preserved.');
+    await instance.release?.(); instance.child?.kill(); clearTimeout(deadline); win.destroy(); app.exit(0); return;
   }
   await evaluate("document.querySelector('[aria-label=\"语音输入与会议录制\"]').click()");
   await waitFor("Boolean(document.querySelector('#meeting-dialog'))");
@@ -270,7 +305,7 @@ app.whenReady().then(async () => {
   await waitFor("Boolean(document.querySelector('.meeting-finish')) && Boolean(document.querySelector('.meeting-transcript article'))");
   await evaluate("document.querySelector('.meeting-finish').click()");
   await waitFor("Boolean(__speechSmoke.summarySessionId) && !document.querySelector('.meeting-workspace') && document.querySelector('.workspace-tabs > [role=tab][aria-selected=true]')?.textContent.includes('会议纪要')");
-  await waitFor("!document.querySelector('.send-button.stop')");
+  await waitFor("Boolean(document.querySelector('.composer textarea')) && !document.querySelector('.send-button.stop')");
   const report = await evaluate(`({ modes: __speechSmoke.sessions.map(s => s.mode), displayCalls: __speechSmoke.displayCalls, cameraCalls: __speechSmoke.cameraCalls, cameraConstraint: __speechSmoke.cameraConstraint, pcmBytes: __speechSmoke.pcmBytes, media: __speechSmoke.media, patches: __speechSmoke.patches, profiles: __speechSmoke.profiles, stopped: __speechSmoke.streams.every(s => s.getTracks().every(t => t.readyState === 'ended')), draft: document.querySelector('.composer textarea').value })`);
   if (!report.stopped || report.displayCalls !== 1 || report.cameraCalls < 4 || report.cameraConstraint.video.deviceId.exact !== 'test-camera-2' || !report.media.some(item => item.type.startsWith('video/') && item.mode==='camera') || !report.media.some(item => item.type.startsWith('video/') && item.mode==='screen') || !report.patches.some(item => item.participants?.['speaker-1']?.name === '小李')) throw new Error(JSON.stringify(report));
   console.log(JSON.stringify(report));

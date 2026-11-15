@@ -1,6 +1,6 @@
 import { confirmAction } from './ActionPopover.jsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { Archive, BookOpen, Check, Clock, Plus, RefreshCw, Save, Search, Star, Trash2, X } from 'lucide-react';
+import { Archive, BookOpen, Check, Clock, Plus, RefreshCw, Save, Search, Settings2, Star, Trash2, X } from 'lucide-react';
 import './memory-settings.css';
 
 const KIND = { preference: '用户偏好', fact: '稳定事实', lesson: '排错经验', workflow: '可复用方法' };
@@ -92,28 +92,32 @@ export default function MemorySettings({ get, post, api, onError, onSaved, onOpe
   const settings = data.settings;
   return <div className="page-content memory-settings">
     <section className="section-block">
-      <div className="section-head"><div><h2>个人档案卡</h2><p>一台设备可维护多位使用者；只有当前档案会进入 Agent 的任务上下文。</p></div><button type="button" disabled={profileBusy} onClick={() => setProfileDraft(blankProfile())}><Plus size={14}/>新增档案</button></div>
+      <div className="section-head"><div><h2>个人档案卡</h2></div><button type="button" disabled={profileBusy} onClick={() => setProfileDraft(blankProfile())}><Plus size={14}/>新增档案</button></div>
       <div className="memory-profile-list">{(profileData?.profiles || []).map(profile => <article className={`memory-profile-row ${profileData.activeId === profile.id ? 'selected' : ''}`} key={profile.id}>
         <div className="memory-profile-identity"><b>{profile.displayName}</b><span>{[profile.role, profile.team].filter(Boolean).join(' · ') || '尚未补充身份信息'}</span></div>
         <div className="memory-profile-actions">{profileData.activeId === profile.id ? <small>当前使用者</small> : <button type="button" disabled={profileBusy} onClick={() => activateProfile(profile.id)}>设为当前</button>}<button type="button" disabled={profileBusy} onClick={() => setProfileDraft(profile)}>编辑</button><button type="button" className="memory-delete" disabled={profileBusy} onClick={() => removeProfile(profile)}>删除</button></div>
       </article>)}{!profileData?.profiles?.length && <p className="memory-hint">尚无档案卡。添加后 Agent 才能区分本机的不同使用者。</p>}</div>
-      <p className="memory-hint">开启自动沉淀后，AI 会根据日常对话中的明确自述自动建立并补充当前档案；已有资料的变化会在下方等待确认。档案保存在本机并按登录账户隔离，企业成员档案同步暂未接入账户服务。</p>
       {(profileData?.profiles || []).flatMap(profile => (profile.pending || []).map(proposal => <div className="memory-profile-proposal" key={proposal.id}><b>{profile.displayName} · {PROFILE_FIELDS.find(([field]) => field === proposal.field)?.[1] || proposal.field}</b><p>{proposal.previous ? `${proposal.previous} → ` : ''}{proposal.value}</p><blockquote>依据：{proposal.evidence?.quote}</blockquote><button type="button" disabled={profileBusy} onClick={() => reviewProfile(profile, proposal, true)}>确认更新</button><button type="button" disabled={profileBusy} onClick={() => reviewProfile(profile, proposal, false)}>忽略建议</button></div>))}
       {profileDraft && <form className="memory-profile-editor" onSubmit={saveProfile}><div className="memory-profile-fields">{PROFILE_FIELDS.map(([field, label]) => <label key={field}>{label}{field === 'displayName' || field === 'role' || field === 'team' ? <input aria-label={label} maxLength={120} required={field === 'displayName'} value={profileDraft[field] || ''} onChange={event => setProfileDraft(value => ({ ...value, [field]: event.target.value }))}/> : <textarea aria-label={label} maxLength={1600} rows={2} value={profileDraft[field] || ''} onChange={event => setProfileDraft(value => ({ ...value, [field]: event.target.value }))}/>}</label>)}</div><div className="memory-editor-actions"><button type="button" disabled={profileBusy} onClick={() => setProfileDraft(null)}>取消</button><button className="primary-action" type="submit" disabled={profileBusy || !profileDraft.displayName.trim()}><Save size={14}/>保存档案</button></div></form>}
     </section>
     <section className="section-block">
-      <div className="section-head"><div><h2><BookOpen size={18}/>记忆</h2><p>保留你的偏好和经过实践的经验，让后续任务少走弯路。</p></div><button type="button" disabled={busy} onClick={refresh}><RefreshCw size={14}/>刷新</button></div>
-      <div className="memory-options">
-        <label className="setting-toggle"><span><b>使用记忆</b><small>在后续任务中读取已启用的记忆</small></span><input type="checkbox" role="switch" aria-label="使用记忆" checked={settings.enabled} disabled={busy} onChange={event => updateSetting('enabled', event.target.checked)}/></label>
-        <label className="setting-toggle"><span><b>自动沉淀</b><small>任务结束后提炼稳定经验</small></span><input type="checkbox" role="switch" aria-label="自动沉淀经验" checked={settings.autoLearn} disabled={busy || !settings.enabled} onChange={event => updateSetting('autoLearn', event.target.checked)}/></label>
-        <label className="setting-toggle"><span><b>保存前审核</b><small>新记忆确认后再启用</small></span><input type="checkbox" role="switch" aria-label="保存前审核" checked={settings.reviewBeforeSave} disabled={busy || !settings.enabled} onChange={event => updateSetting('reviewBeforeSave', event.target.checked)}/></label>
-        <label className="setting-toggle"><span><b>检索历史会话</b><small>需要时搜索当前项目讨论</small></span><input type="checkbox" role="switch" aria-label="允许检索历史会话" checked={settings.historyEnabled} disabled={busy || !settings.enabled} onChange={event => updateSetting('historyEnabled', event.target.checked)}/></label>
-      </div>
-      <details className="memory-help"><summary>了解记忆的生效与费用</summary><p>开关即时生效，已有记录不会被删除；修改后的内容从下一轮对话开始召回。自动沉淀会调用当前模型，可能产生费用，替换已有记忆仍需审核。</p></details>
+      <div className="section-head"><div><h2><BookOpen size={18}/>记忆</h2></div><button type="button" disabled={busy} onClick={refresh}><RefreshCw size={14}/>刷新</button></div>
+      <details className="memory-settings-panel">
+        <summary><span className="memory-settings-title"><Settings2 size={15}/>记忆设置</span><span className="memory-settings-summary">{settings.enabled ? '已启用' : '已关闭'} · 自动沉淀{settings.autoLearn ? '开' : '关'}</span></summary>
+        <div className="memory-settings-content">
+          <div className="memory-options">
+            <label className="setting-toggle"><span><b>使用记忆</b></span><input type="checkbox" role="switch" aria-label="使用记忆" checked={settings.enabled} disabled={busy} onChange={event => updateSetting('enabled', event.target.checked)}/></label>
+            <label className="setting-toggle"><span><b>自动沉淀</b></span><input type="checkbox" role="switch" aria-label="自动沉淀经验" checked={settings.autoLearn} disabled={busy || !settings.enabled} onChange={event => updateSetting('autoLearn', event.target.checked)}/></label>
+            <label className="setting-toggle"><span><b>保存前审核</b></span><input type="checkbox" role="switch" aria-label="保存前审核" checked={settings.reviewBeforeSave} disabled={busy || !settings.enabled} onChange={event => updateSetting('reviewBeforeSave', event.target.checked)}/></label>
+            <label className="setting-toggle"><span><b>检索历史会话</b></span><input type="checkbox" role="switch" aria-label="允许检索历史会话" checked={settings.historyEnabled} disabled={busy || !settings.enabled} onChange={event => updateSetting('historyEnabled', event.target.checked)}/></label>
+          </div>
+          <details className="memory-help"><summary>生效与费用</summary><p>设置立即生效；自动沉淀会调用当前模型。</p></details>
+        </div>
+      </details>
       <div className="memory-stats"><span><b>{data.stats.global}</b> 全局记忆</span><span><b>{data.stats.project}</b> 项目记忆</span><span><b>{data.stats.pending}</b> 待审核</span><span><b>{data.stats.recalled}</b> 次召回</span></div>
     </section>
     <section className="section-block">
-      <div className="section-head"><div><h2>记忆库</h2><p>全局偏好跨工作区复用，项目信息只在当前工作区使用。</p></div><button type="button" disabled={busy} onClick={async () => { if (await mayLeave()) { setDraft(fresh()); setDirty(false); setVersions(false); } }}><Plus size={14}/>新建记忆</button></div>
+      <div className="section-head"><div><h2>记忆库</h2></div><button type="button" disabled={busy} onClick={async () => { if (await mayLeave()) { setDraft(fresh()); setDirty(false); setVersions(false); } }}><Plus size={14}/>新建记忆</button></div>
       <div className="memory-filters"><label className="memory-search"><Search size={15}/><input aria-label="搜索记忆" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索标题、内容、标签"/></label><select aria-label="记忆范围" value={scope} onChange={event => setScope(event.target.value)}><option value="all">全部范围</option><option value="global">全局</option><option value="project">当前项目</option></select><select aria-label="记忆状态" value={status} onChange={event => setStatus(event.target.value)}><option value="all">全部状态</option>{Object.entries(STATUS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><select aria-label="记忆类型" value={kind} onChange={event => setKind(event.target.value)}><option value="all">全部类型</option>{Object.entries(KIND).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></div>
       <div className={`memory-layout ${draft ? 'has-editor' : ''}`}>
         <div className="memory-list" aria-label="记忆条目">{items.map(item => <button type="button" className={`memory-row ${draft?.id === item.id && draft?.scope === item.scope ? 'selected' : ''}`} key={`${item.scope}/${item.id}`} disabled={busy} onClick={() => select(item)}><span className="memory-row-head"><b>{item.pinned && <Star size={13}/>} {item.title}</b><small className={`memory-status ${item.status}`}>{STATUS[item.status]}</small></span><span className="memory-preview">{preview(item.content)}</span><span className="memory-row-foot"><span className="memory-row-badges"><small className={`memory-badge scope-${item.scope}`}>{item.scope === 'global' ? '全局' : '项目'}</small><small className={`memory-badge kind-${item.kind}`}>{KIND[item.kind]}</small><small className="memory-source">{SOURCE[item.source] || '已有记忆'}</small></span><span className="memory-row-usage">{date(item.updated)}<small>召回 {item.useCount} 次</small></span></span></button>)}{!items.length && <div className="empty-list">{query || scope !== 'all' || status !== 'all' || kind !== 'all' ? '没有匹配的记忆' : '记忆库为空。可以手动添加，或在完成任务后沉淀稳定经验。'}</div>}</div>
@@ -132,6 +136,6 @@ export default function MemorySettings({ get, post, api, onError, onSaved, onOpe
       </div>
       {notice && <p className="memory-notice" role="status"><Check size={14}/>{notice}</p>}
     </section>
-    <section className="section-block"><div className="section-head"><div><h2>学习记录</h2><p>查看任务后回顾的进度和结果，记忆条目保留来源与编辑历史。</p></div></div>{jobs.length ? <ol className="memory-learning">{jobs.slice(0, 10).map(job => <li key={job.id}><span className={`memory-learning-dot ${job.status}`}/><div><b>{JOB[job.status] || job.status}</b><small>{date(job.createdAt)}</small><p>{job.message || '正在提炼有依据的偏好和经验'}</p>{job.savedIds.length > 0 && <span>{job.savedIds.filter(item => item.status === 'pending').length ? '有内容等待审核' : '新记忆可用于后续任务'}</span>}</div></li>)}</ol> : <p className="memory-hint">真实模型完成合适的任务后，会在后台回顾稳定经验；mock 模型不会生成长期记忆。</p>}</section>
+    <section className="section-block"><div className="section-head"><div><h2>学习记录</h2></div></div>{jobs.length ? <ol className="memory-learning">{jobs.slice(0, 10).map(job => <li key={job.id}><span className={`memory-learning-dot ${job.status}`}/><div><b>{JOB[job.status] || job.status}</b><small>{date(job.createdAt)}</small><p>{job.message || '正在提炼有依据的偏好和经验'}</p>{job.savedIds.length > 0 && <span>{job.savedIds.filter(item => item.status === 'pending').length ? '有内容等待审核' : '新记忆可用于后续任务'}</span>}</div></li>)}</ol> : <p className="memory-hint">完成任务后，这里会显示回顾记录。</p>}</section>
   </div>;
 }

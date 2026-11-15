@@ -1,0 +1,3 @@
+Material Icon Theme 5.40.0 (MIT), Philipp Kief and contributors. https://github.com/material-extensions/vscode-material-icon-theme
+Seti UI SVGs and mappings from seti-icons 0.0.4 (MIT), Jesse Weed, Seti UI contributors and Elvis Wolcott. https://github.com/elviswolcott/seti-icons
+Converted to VS Code icon-theme JSON, SVG colors from the Seti palette.

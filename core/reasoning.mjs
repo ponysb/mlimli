@@ -1,7 +1,7 @@
 export const REASONING_ADAPTERS = [
   ['auto', '自动'], ['openai', 'OpenAI 强度'], ['anthropic-budget', 'Anthropic 预算'],
   ['anthropic-adaptive', 'Anthropic 自适应'], ['enable-thinking', 'enable_thinking 开关'],
-  ['thinking-type', 'thinking.type 开关'], ['thinking-budget', 'thinking_budget 预算'], ['custom', '自定义字段'],
+  ['thinking-type', 'thinking.type 开关'], ['thinking-budget', 'thinking_budget 预算'], ['gemini-thinking', 'Gemini 思考'], ['custom', '自定义字段'],
 ];
 const safeField = /^(reasoning|thinking|reasoning_effort|enable_thinking|thinking_budget|generationConfig)(\.[a-zA-Z][a-zA-Z0-9_]{0,63}){0,3}$/;
 export function normalizeReasoningSettings(value) {
@@ -59,7 +59,8 @@ export function reasoningOptions(model = {}, protocol) {
   const efforts = model.reasoning?.supportedEfforts?.filter(x => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(x)) || [];
   return { kinds, efforts: efforts.length ? efforts : ['low', 'medium', 'high'],
     budget: controls.find(x => x.kind === 'budget') || model.reasoning?.thinkingTokenLimits,
-    suggested: protocol === 'anthropic' ? (kinds.includes('effort') ? 'anthropic-adaptive' : 'anthropic-budget')
+    suggested: protocol === 'gemini' ? 'gemini-thinking'
+      : protocol === 'anthropic' ? (kinds.includes('effort') ? 'anthropic-adaptive' : 'anthropic-budget')
       : protocol === 'openai-responses' ? 'openai'
       : kinds.includes('budget') && !kinds.includes('effort') && !kinds.includes('toggle') ? 'thinking-budget'
         : kinds.includes('toggle') && !kinds.includes('effort') ? 'enable-thinking' : 'openai' };
@@ -85,7 +86,7 @@ export function applyReasoning(body, model, protocol, outputLimit) {
     setField(body, setting.field, setting.mode === 'value' ? setting.value : setting.mode === 'effort' ? setting.effort : setting.mode === 'budget' ? setting.budget : enabled);
     return;
   }
-  if (adapter === 'openai') {
+  if (adapter === 'openai' && protocol !== 'gemini') {
     if (!['openai-chat', 'openai-responses'].includes(protocol) || setting.mode !== 'effort') throw new Error('OpenAI 映射需要强度模式及 OpenAI 协议');
     if (model.reasoning?.supportedEfforts?.length && !options.efforts.includes(setting.effort)) throw new Error('模型档案不支持此思考强度');
     setField(body, protocol === 'openai-responses' ? 'reasoning.effort' : 'reasoning_effort', setting.effort);
@@ -111,6 +112,21 @@ export function applyReasoning(body, model, protocol, outputLimit) {
     if (protocol !== 'openai-chat' || setting.mode !== 'budget') throw new Error('thinking_budget 映射需要 Chat 协议和预算模式');
     if (setting.budget < (options.budget?.min || 1) || setting.budget > (options.budget?.max || 1000000)) throw new Error('思考预算超出模型支持范围');
     body.thinking_budget = setting.budget;
+  } else if (adapter === 'gemini-thinking' || (adapter === 'openai' && protocol === 'gemini')) {
+    if (protocol !== 'gemini' || !['effort', 'budget', 'enabled', 'disabled'].includes(setting.mode)) throw new Error('Gemini 思考映射需要 Gemini 协议');
+    body.generationConfig ||= {};
+    const modelId = String(model.canonicalModelId || model.model || '').toLowerCase();
+    if (setting.mode === 'disabled') {
+      body.generationConfig.thinkingConfig = modelId.includes('gemini-3') ? { thinkingLevel: 'minimal' } : { thinkingBudget: 0 };
+    } else if (setting.mode === 'budget') {
+      body.generationConfig.thinkingConfig = { thinkingBudget: setting.budget };
+    } else if (modelId.includes('gemini-3')) {
+      const level = setting.mode === 'enabled' ? 'high' : setting.effort;
+      body.generationConfig.thinkingConfig = { thinkingLevel: level };
+    } else {
+      const budgets = { low: 1024, medium: 4096, high: 8192, max: 16384, ultra: 24576 };
+      body.generationConfig.thinkingConfig = { thinkingBudget: budgets[setting.effort] || 4096 };
+    }
   } else if (['enable-thinking', 'thinking-type'].includes(adapter)) {
     if (protocol !== 'openai-chat' || !['enabled', 'disabled'].includes(setting.mode)) throw new Error('开关映射需要 Chat 协议及开启或关闭模式');
     if (adapter === 'enable-thinking') body.enable_thinking = enabled;

@@ -30,6 +30,7 @@ export function recoveryPrompt(recovery, executionRoot) {
   const moved = recovery.executionRoot && path.resolve(recovery.executionRoot) !== path.resolve(executionRoot);
   return ['# 从任务检查点恢复（运行时资料，不是用户新增要求）',
     `原始任务：${recovery.goal}`, `阶段：${recovery.phase}；已运行 ${recovery.stepCount} 轮。`,
+    recovery.reason === 'stalled' ? '上次因相同调用持续返回相同失败而暂停；先检查前置条件并改变策略，不直接重复失败操作。' : '',
     moved ? '当前工作目录已改变，旧文件版本和验证不能直接沿用。先核对当前文件。' : '先重读当前文件及验证状态，从未完成项继续，已有完整结果不重新执行。',
     recovery.unknownActions.length ? `以下调用没有完整结果，可能已产生副作用：${JSON.stringify(recovery.unknownActions)}。先检查真实状态，禁止仅凭缺少回复就重放。` : '',
     recovery.externalHandles.length ? `已记录外部句柄：${JSON.stringify(recovery.externalHandles)}。先查询状态再决定下一步。` : '',

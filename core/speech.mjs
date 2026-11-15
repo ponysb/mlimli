@@ -4,6 +4,9 @@ import crypto from 'node:crypto';
 import { DATA_ROOT, getWorkspaceRoot } from './paths.mjs';
 import { createSpeechWorker, releaseSpeechWorker, warmDictationWorker, speechStatus, installSpeech, selectSpeechModel, removeSpeechModel, closeSpeechWorkers } from '../plugins/local-speech/runtime.mjs';
 import { voiceProfiles, rememberVoice, updateVoice, forgetVoice } from './voice-profiles.mjs';
+import { ttsRoute } from './tts.mjs';
+import { createMeetingCoworker } from './meeting-coworker-runtime.mjs';
+import { shutdownTts, warmLocalTts } from '../plugins/local-speech/tts-runtime.mjs';
 
 const directory = path.join(DATA_ROOT, 'meetings');
 const active = new Map();
@@ -11,7 +14,7 @@ const summaryJobs = new Map();
 const idleTimer = setInterval(() => {
   for (const session of active.values()) {
     if (Date.now() - session.touched > 120000) {
-      session.worker.close(); session.meta.state = 'interrupted';
+      session.coworker?.close(); session.worker.close(); session.meta.state = 'interrupted';
       save(session); active.delete(session.meta.id);
     }
   }
@@ -47,7 +50,13 @@ export function loadMeeting(id) {
   const running = active.get(id);
   if (running) return running.meta;
   const meta = JSON.parse(fs.readFileSync(path.join(location(id), 'meeting.json'), 'utf8'));
-  if (meta.state === 'recording') meta.state = 'interrupted';
+  if (['recording', 'paused'].includes(meta.state)) {
+    meta.state = 'interrupted';
+    if (meta.coworker?.enabled) {
+      meta.coworker.phase = 'ended';
+      meta.coworker.tasks = (meta.coworker.tasks || []).map(task => ['queued', 'running', 'waiting_permission', 'waiting_input', 'stopping'].includes(task.status) ? { ...task, status: 'interrupted', result: '运行时已中断，请核对执行详情后再继续' } : task);
+    }
+  }
   return meta;
 }
 export function listMeetings() {
@@ -92,7 +101,7 @@ function running(id) {
   session.touched = Date.now();
   return session;
 }
-export async function speechRoute(req, res, url, { json, readBody, summarize, createWorker = createSpeechWorker }) {
+export async function speechRoute(req, res, url, { json, readBody, summarize, createCoworker = createMeetingCoworker, createWorker = createSpeechWorker }) {
   const route = url.pathname;
   if (!route.startsWith('/api/speech/')) return false;
   // Recording and installation APIs only accept requests from this app origin.
@@ -100,6 +109,7 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
   if (origin && new URL(origin).host !== req.headers.host && !/^https?:\/\/127\.0\.0\.1:5173$/.test(origin)) {
     json(res, 403, { error: '语音请求来源无效' }); return true;
   }
+  if (await ttsRoute(req, res, route, { json, readBody })) return true;
   if (route === '/api/speech/status' && req.method === 'GET') json(res, 200, speechStatus());
   else if (route === '/api/speech/warmup' && req.method === 'POST') { json(res, 202, { dictation: warmDictationWorker() }); }
   else if (route === '/api/speech/install' && req.method === 'POST') {
@@ -141,17 +151,38 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
     initialized.catch(() => {});
     const session = { meta, worker, initialized, touched: Date.now(), busy: false };
     initialized.then(() => { if (active.get(meta.id) === session) { meta.modelLoading = false; save(session); } }).catch(() => {});
+    try {
+      if (meta.kind === 'meeting' && body.coworkerEnabled === true) {
+        session.coworker = createCoworker(meta, () => save(session));
+        warmLocalTts();
+      }
+    } catch (error) {
+      releaseSpeechWorker(worker); meta.state = 'interrupted'; save(session); throw error;
+    }
     active.set(meta.id, session); save(session);
     json(res, 200, publicMeeting(meta));
   } else {
-    const match = /^\/api\/speech\/sessions\/([a-f0-9-]{36})(?:\/(ready|pcm|media|finish|summary|recording))?$/.exec(route);
+    const match = /^\/api\/speech\/sessions\/([a-f0-9-]{36})(?:\/(ready|pcm|media|pause|resume|finish|summary|recording|coworker))?$/.exec(route);
     if (!match) { json(res, 404, { error: '语音接口不存在' }); return true; }
     const [, id, action] = match;
-    if (action === 'ready' && req.method === 'GET') {
+    if (action === 'coworker') {
+      const session = running(id);
+      if (!session.coworker) throw new Error('本次会议未启用数字员工');
+      if (session.meta.workspace !== getWorkspaceRoot()) throw new Error('请切换回会议工作目录后操作数字员工');
+      if (req.method === 'POST') {
+        const body = await readBody(req);
+        if (session.meta.state === 'paused') throw new Error('会议已暂停，请先继续会议');
+        if (body.action === 'stop') session.coworker.requestStop();
+        else if (typeof body.text === 'string' && body.text.trim() && body.text.length <= 6000) session.coworker.input(body.text, { speaker: '会议主持人（文字）' });
+        else throw new Error('请输入 1–6000 字的会议消息');
+      } else if (req.method !== 'GET') { json(res, 405, { error: '请求方法不支持' }); return true; }
+      json(res, 200, session.meta.coworker);
+    }
+    else if (action === 'ready' && req.method === 'GET') {
       const session = running(id); await session.initialized;
       json(res, 200, { ready: true });
     }
-    else if (!action && req.method === 'GET') json(res, 200, publicMeeting(loadMeeting(id)));
+    else if (!action && req.method === 'GET') { if (active.has(id)) running(id); json(res, 200, publicMeeting(loadMeeting(id))); }
     else if (!action && req.method === 'DELETE') json(res, 200, deleteMeeting(id));
     else if (!action && req.method === 'PATCH') {
       const meta = loadMeeting(id), body = await readBody(req);
@@ -159,8 +190,29 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
         meta.participants = Object.fromEntries(Object.entries(body.participants).filter(([key]) => /^speaker-\d+$/.test(key) || key === 'unknown').slice(0, 100).map(([key, value]) => [key, { name: String(value?.name || '').slice(0, 80), role: String(value?.role || '').slice(0, 80) }]));
       }
       save({ meta }); json(res, 200, publicMeeting(meta));
+    } else if (['pause', 'resume'].includes(action) && req.method === 'POST') {
+      const session = running(id), meta = session.meta;
+      if (meta.kind !== 'meeting') throw new Error('只有会议支持暂停');
+      if (action === 'pause' && meta.state !== 'paused') {
+        if (session.busy) throw new Error('语音尚未处理完毕，请重试暂停');
+        session.busy = true;
+        meta.state = 'paused'; meta.pausedAt = Date.now();
+        session.coworker?.pause();
+        try {
+          await session.initialized;
+          // Finalize the current utterance without releasing the resident model
+          // or resetting speaker identities and the cumulative audio timeline.
+          acceptSpeech(session, await session.worker.request({ finish: true }));
+        } finally { session.busy = false; save(session); }
+      } else if (action === 'resume' && meta.state === 'paused') {
+        if (session.busy) throw new Error('正在暂停会议，请稍后继续');
+        meta.pausedMs = (meta.pausedMs || 0) + Date.now() - meta.pausedAt;
+        delete meta.pausedAt; meta.state = 'recording'; session.coworker?.resume();
+      }
+      save(session); json(res, 200, publicMeeting(meta));
     } else if (action === 'pcm' && req.method === 'POST') {
       const session = running(id);
+      if (session.meta.state === 'paused') throw new Error('会议已暂停');
       await session.initialized;
       if (session.busy) throw new Error('上一段语音仍在处理');
       const sequence = Number(req.headers['x-speech-sequence']);
@@ -174,6 +226,8 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
         if (pcm.length % 2) throw new Error('无效 PCM16 音频');
         const result = await session.worker.request({ pcm: pcm.toString('base64') });
         acceptSpeech(session, result); session.meta.nextPcm++;
+        session.coworker?.ingest(result.segments);
+        session.coworker?.preview(result.partial, { speaker: result.speaker || '参会人' });
         const { voiceprints, matches, ...data } = result;
         session.lastPcm = { ...data, participants: session.meta.participants, rememberedSpeakers: session.meta.rememberedSpeakers, rememberableSpeakers: Object.keys(session.meta.voiceprints || {}) };
         save(session); json(res, 200, session.lastPcm);
@@ -181,7 +235,7 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
     } else if (action === 'media' && req.method === 'POST') {
       const session = active.get(id);
       let meta = session?.meta || loadMeeting(id);
-      if (!['recording', 'finished', 'interrupted'].includes(meta.state)) throw new Error('录制状态无效');
+      if (!['recording', 'paused', 'finished', 'interrupted'].includes(meta.state)) throw new Error('录制状态无效');
       const sequence = Number(req.headers['x-speech-sequence']);
       // Retry after a lost response is idempotent.
       if (sequence === meta.nextMedia - 1) { await binary(req, 8 * 1024 * 1024); json(res, 200, { ok: true }); return true; }
@@ -213,12 +267,14 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
         } catch (error) {
           session.meta.state = 'interrupted'; session.meta.transcriptionError = error.message;
         }
+        session.coworker?.close();
         session.meta.endedAt = Date.now();
+        session.meta.durationSeconds = Math.max(0, ((session.meta.pausedAt || session.meta.endedAt) - session.meta.createdAt - (session.meta.pausedMs || 0)) / 1000);
         save(session); releaseSpeechWorker(session.worker); active.delete(id); json(res, 200, publicMeeting(session.meta));
       } finally { session.busy = false; }
     } else if (action === 'summary' && req.method === 'POST') {
       const meta = loadMeeting(id), body = await readBody(req);
-      if (meta.state === 'recording') throw new Error('请先结束会议录制');
+      if (['recording', 'paused'].includes(meta.state)) throw new Error('请先结束会议录制');
       if (!meta.segments.length) throw new Error('没有可用于生成纪要的转写，请检查麦克风');
       if (meta.workspace !== getWorkspaceRoot()) throw new Error('请切换回录制会议时的工作目录，再生成纪要');
       if (!summaryJobs.has(id)) {
@@ -240,6 +296,6 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
 }
 export function shutdownSpeech() {
   clearInterval(idleTimer);
-  for (const session of active.values()) { session.meta.state = 'interrupted'; save(session); }
-  active.clear(); closeSpeechWorkers();
+  for (const session of active.values()) { session.coworker?.close(); session.meta.state = 'interrupted'; save(session); }
+  active.clear(); closeSpeechWorkers(); shutdownTts();
 }

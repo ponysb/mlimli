@@ -41,6 +41,19 @@ test('plain URLs open as transient browser jobs without creating applications', 
   assert.equal((await pending).title, 'MDN');
   assert.deepEqual(center.list().apps.map(app => app.id), before);
 });
+
+test('search query and fragment reach the browser without leaking into tab events or app records', async t => {
+  const { center, events } = fixture(t);
+  center.poll('desktop1');
+  const target = 'https://cn.bing.com/search?q=meeting%20notes&token=TEST_TOKEN#results';
+  const pending = center.openUrl(target, { sessionId: 'search-session' });
+  const job = center.poll('desktop1').jobs[0];
+  assert.equal(job.args.url, target);
+  assert.equal(job.app.url, 'https://cn.bing.com/search');
+  assert.equal(events.find(event => event.type === 'browser_open_required').url, 'https://cn.bing.com/search');
+  center.complete('desktop1', job.id, { text: 'results' });
+  await pending;
+});
 test('app_open only accepts an existing application id and open_url owns arbitrary URLs', () => {
   const appOpen = appCenterTools.find(tool => tool.name === 'app_open');
   const openUrl = appCenterTools.find(tool => tool.name === 'open_url');

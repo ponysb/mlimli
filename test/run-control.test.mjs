@@ -51,6 +51,48 @@ test('步数和时间触发收尾，关闭后没有预算提示，也不改变�
   assert.equal(disabled.state(19), null);
 });
 
+test('重复失败先提醒后暂停；结果变化、成功写入和关闭策略允许继续', () => {
+  const tool = { name: 'bash', permission: 'L2' }, args = { command: 'build' };
+  const error = { status: 'error', content: 'dependency missing', exitCode: 1 };
+  const control = new RunControl({ config: {} });
+  for (let n = 1; n <= 6; n++) {
+    const notice = control.observe(tool, args, error);
+    if (n === 3) { assert.equal(notice.kind, 'repeated_result'); assert.match(notice.text, /改变修复策略/); }
+    else if (n === 6) assert.equal(notice.pause, true);
+    else assert.equal(notice, null);
+  }
+  assert.equal(control.observe(tool, args, { ...error, content: 'different error' }), null);
+  assert.equal(control.state(6).warning, '');
+  control.observe({ name: 'edit_file', permission: 'L1' }, {}, { status: 'ok' });
+  assert.equal(control.history.length, 0);
+  const disabled = new RunControl({ config: { agent: { runControl: { enabled: false } } } });
+  for (let n = 0; n < 20; n++) assert.equal(disabled.observe(tool, args, error), null);
+  for (const name of ['agent_wait', 'read_tool_output']) for (let n = 0; n < 20; n++) assert.equal(control.observe({ name }, {}, error), null);
+  const threshold = new RunControl({ config: { agent: { runControl: { repeatThreshold: 8 } } } });
+  for (let n = 0; n < 15; n++) assert.ok(!threshold.observe(tool, args, error)?.pause);
+  assert.equal(threshold.observe(tool, args, error).pause, true);
+});
+
+test('Anthropic 缓存标记覆盖稳定系统和历史，不标记运行状态且不修改输入', () => {
+  const provider = { protocol: 'anthropic', baseUrl: 'https://api.anthropic.com/v1' };
+  const messages = [{ role: 'user', content: '检查文件' }, { role: 'assistant', toolCalls: [{ id: 'c1', name: 'read_file', args: { path: 'a' } }] }, { role: 'tool', toolCallId: 'c1', content: 'actual result' }];
+  const original = structuredClone(messages);
+  for (const stream of [true, false]) {
+    const body = buildRequest(provider, { model: 'claude' }, messages, '稳定规则', [], stream, undefined, 'session', '动态状态').body;
+    assert.deepEqual(body.system, [{ type: 'text', text: '稳定规则', cache_control: { type: 'ephemeral' } }]);
+    assert.equal(body.messages[2].content[0].tool_use_id, 'c1');
+    assert.deepEqual(body.messages[2].content[0].cache_control, { type: 'ephemeral' });
+    assert.match(body.messages[3].content, /动态状态/);
+    assert.equal(body.messages[3].cache_control, undefined);
+    assert.equal(body.stream, stream);
+  }
+  assert.deepEqual(messages, original);
+  const first = buildRequest(provider, { model: 'claude' }, [messages[0]], '', [], false).body;
+  assert.equal(first.messages[0].content[0].text, '检查文件');
+  assert.equal(first.messages[0].content[0].cache_control.type, 'ephemeral');
+  assert.equal(buildRequest(provider, { model: 'claude' }, [], '', [], false).body.system, undefined);
+});
+
 test('默认无限任务预算、显式上下文覆盖和单维预算提示', () => {
   assert.deepEqual(runLimits(undefined, {}), { maxSteps: null, maxDurationMs: null });
   assert.deepEqual(runLimits({ maxSteps: null, maxDurationMs: 0 }, { agent: { maxSteps: 100, maxDurationMs: 1800000 } }), { maxSteps: null, maxDurationMs: null });
@@ -172,11 +214,12 @@ test('三种协议把动态状态放在历史之后，系统提示与已有消�
     const first = request(history, '已运行 1 轮，约 10 秒');
     const second = request([...history, { role: 'user', content: '继续检查第二批内容' }], '已运行 2 轮，约 20 秒');
     const firstMessages = first.input || first.messages, secondMessages = second.input || second.messages;
-    assert.deepEqual(secondMessages.slice(0, firstMessages.length - 1), firstMessages.slice(0, -1), protocol);
+    const withoutCache = rows => JSON.parse(JSON.stringify(rows, (key, value) => key === 'cache_control' ? undefined : value));
+    assert.deepEqual(withoutCache(secondMessages.slice(0, firstMessages.length - 1)), withoutCache(firstMessages.slice(0, -1)), protocol);
     assert.match(firstMessages.at(-1).content, /runtime_context[\s\S]*已运行 1 轮/);
     assert.match(secondMessages.at(-1).content, /runtime_context[\s\S]*已运行 2 轮/);
     assert.equal(first.instructions, second.instructions);
-    assert.equal(first.system, second.system);
+    assert.deepEqual(first.system, second.system);
     assert.equal(first.prompt_cache_key, second.prompt_cache_key);
   }
   assert.equal(history.length, 2, '不能修改持久化历史');
@@ -188,6 +231,8 @@ async function loopFixture(t, respond, { maxSteps = 12, maxDurationMs = 20000, q
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw); seen.push(body); const response = await respond(body, seen.length);
+    if (response.status) { res.writeHead(response.status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: response.error })); return; }
+    if (body.stream === false) { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ choices: [{ message: { content: response.text }, finish_reason: 'stop' }] })); return; }
     const requestedCalls = response.calls || (response.call ? [response.call] : []);
     const calls = requestedCalls.length ? requestedCalls.map((call, index) => ({ index, id: `call-${seen.length}-${index}`, type: 'function', function: { name: call.name, arguments: call.raw ?? JSON.stringify(call.args) } })) : undefined;
     res.setHeader('content-type', 'text/event-stream');
@@ -405,6 +450,25 @@ test('长任务超过旧 100 轮上限仍可正常完成，重复结果提示不
   assert.ok(!summary.runtimeControl.notices.some(n => n.kind === 'wrap_up'));
 });
 
+test('无限任务相同失败暂停、跳过批内写入，并可从重载检查点继续', async t => {
+  const fixture = await loopFixture(t, (_, n) => n <= 6 ? { calls: [
+    { name: 'read_file', args: { path: 'missing.txt' } },
+    ...(n === 6 ? [{ name: 'write_file', args: { path: 'should-not-write.txt', content: 'unexpected' } }] : []),
+  ] } : { text: '已检查前置条件，报告阻塞。' }, { maxSteps: null, maxDurationMs: null });
+  await fixture.run('读取缺失文件并检查原因');
+  const summary = fixture.session.entries().findLast(e => e.type === 'task_summary');
+  assert.equal(summary.reason, 'stalled'); assert.match(summary.summaryText, /任务尚未完成/);
+  assert.equal(fixture.seen.length, 6);
+  assert.equal(fs.existsSync(path.join(fixture.root, 'should-not-write.txt')), false);
+  const loaded = Session.load(fixture.session.id, fixture.session.directory);
+  assert.equal(taskRecoveryState(loaded).available, true);
+  assert.equal(taskRecoveryState(loaded).reason, 'stalled');
+  assert.deepEqual(taskRecoveryState(loaded).unknownActions, []);
+  assert.equal(loaded.messages().filter(m => m.role === 'tool' && m.content.includes('工具未执行')).length, 1);
+  await fixture.resume();
+  assert.equal(fixture.session.entries().findLast(e => e.type === 'task_summary').reason, 'done');
+});
+
 test('无限任务仍能在执行中被用户停止', async t => {
   let fixture;
   fixture = await loopFixture(t, (_, n) => {
@@ -531,4 +595,56 @@ test('连续工具后在正常模型请求中提醒汇报，不新增请求或�
   const replies = fixture.session.entries().filter(entry => entry.type === 'message' && entry.role === 'assistant' && entry.text);
   assert.equal(replies.length, 1);
   assert.equal(replies[0].text, '已核对文件，内容为 stable。');
+});
+
+const contextSummary = '## Summary\n归档历史读取结果，继续当前目标。\n## Open TODOs\n完成用户当前任务。\n## Risks\n未完成最终验证。';
+const overflowResponse = { status: 400, error: { code: 'context_length_exceeded', message: "This model's maximum context length is 128000 tokens. However, you requested 130000 tokens." } };
+
+test('主循环遇到上下文 400 后压缩恢复，完整保留当前目标和磁盘历史', async t => {
+  const fixture = await loopFixture(t, (body, n) => n === 1 ? overflowResponse : { text: body.stream === false ? contextSummary : '已核对结果。' });
+  for (let n = 0; n < 24; n++) {
+    fixture.session.append({ type: 'message', role: 'assistant', toolCalls: [{ id: 'historic-' + n, name: 'read_file', args: { path: 'input.txt' } }] });
+    fixture.session.append({ type: 'message', role: 'tool', toolCallId: 'historic-' + n, content: 'HISTORICAL-' + n + ':' + 'x'.repeat(2400) });
+  }
+  await fixture.run('当前目标：只解释历史中的真实结果，保留此要求');
+  const streams = fixture.seen.filter(body => body.stream);
+  assert.equal(streams.length, 2);
+  assert.equal(fixture.seen.filter(body => !body.stream).length, 1);
+  assert.ok(JSON.stringify(streams[1]).length < JSON.stringify(streams[0]).length);
+  assert.ok(streams[1].messages.some(row => row.content === '当前目标：只解释历史中的真实结果，保留此要求'));
+  assert.ok(fixture.session.entries().some(row => row.toolCallId === 'historic-0'));
+  assert.equal(fixture.session.entries().findLast(row => row.type === 'turn_end').reason, 'done');
+});
+
+test('持续上下文超限最多恢复两次，普通 400 不触发压缩恢复', async t => {
+  const fixture = await loopFixture(t, () => overflowResponse);
+  await fixture.run('解释这个问题');
+  assert.equal(fixture.seen.length, 3);
+  assert.equal(fixture.session.entries().findLast(row => row.type === 'turn_end').reason, 'context_blocked');
+  assert.equal(fixture.session.entries().filter(row => row.type === 'step_end' && row.status === 'context_overflow').length, 2);
+});
+
+test('普通模型参数错误只请求一次', async t => {
+  const fixture = await loopFixture(t, () => ({ status: 400, error: { message: 'invalid tool schema' } }));
+  await fixture.run('解释这个问题');
+  assert.equal(fixture.seen.length, 1);
+  assert.equal(fixture.session.entries().findLast(row => row.type === 'turn_end').reason, 'error');
+});
+
+test('超大原始要求在发出请求前阻塞，不丢指令、不生成摘要', async t => {
+  const fixture = await loopFixture(t, () => ({ text: '不应调用模型' }));
+  const prompt = '用户原始要求'.repeat(30000);
+  await fixture.run(prompt);
+  assert.equal(fixture.seen.length, 0);
+  assert.ok(fixture.session.messages().some(row => row.content === prompt));
+  assert.equal(fixture.session.entries().findLast(row => row.type === 'turn_end').reason, 'context_blocked');
+});
+
+test('工具执行后的模型超限恢复不会重放已执行写入', async t => {
+  const fixture = await loopFixture(t, (body, n) => n === 1 ? { call: { name: 'write_file', args: { path: 'once.txt', content: 'written once' } } } : n === 2 ? overflowResponse : { text: '写入结果已核对。' });
+  await fixture.run('写入 once.txt 并说明结果');
+  assert.equal(fixture.seen.filter(body => body.stream).length, 3);
+  assert.equal(fs.readFileSync(path.join(fixture.root, 'once.txt'), 'utf8'), 'written once');
+  assert.equal(fixture.session.entries().filter(row => row.type === 'tool_end' && row.name === 'write_file').length, 1);
+  assert.equal(fixture.session.entries().findLast(row => row.type === 'turn_end').reason, 'done');
 });

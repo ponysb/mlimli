@@ -8141,8 +8141,9 @@ textarea:focus-visible {
   display: grid;
   grid-column: 1 / -1;
   gap: 5px;
-  color: #59626f;
-  font-size: 10px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
 }
 .model-dialog-form label {
   grid-column: auto;
@@ -8156,6 +8157,44 @@ textarea:focus-visible {
   border-radius: 6px;
   outline: 0;
   background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.dialog-form input::placeholder {
+  color: #7b8490;
+  opacity: 1;
+  font-weight: 400;
+}
+.provider-request-preview {
+  color: #4d5966;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.provider-key-input {
+  display: flex;
+  align-items: stretch;
+  position: relative;
+}
+.provider-key-input input {
+  padding-right: 39px;
+}
+.provider-key-toggle {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  bottom: 1px;
+  width: 36px;
+  display: grid;
+  place-items: center;
+  color: #586575;
+  border-radius: 0 5px 5px 0;
+}
+.provider-key-toggle:hover {
+  color: var(--ink);
+  background: #eef3f1;
 }
 .dialog-form input:focus,
 .dialog-form select:focus {

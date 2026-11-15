@@ -181,7 +181,7 @@ if (ownsInstance) app.whenReady().then(async () => {
   smokeStage('runtime');
   server = runtime.child;
   serverUrl = runtime.url;
-  require('./ssh-credentials.cjs').registerSshCredentials({ ipcMain, safeStorage, dataRoot, getWindow: () => mainWindow, getServerUrl: () => serverUrl });
+  require('./ssh-credentials.cjs').registerSshCredentials({ ipcMain, safeStorage, dataRoot, nativeVault: true, getWindow: () => mainWindow, getServerUrl: () => serverUrl });
   meetingMini = createMeetingMiniController({ BrowserWindow, screen, ipcMain, preload: path.join(__dirname, 'preload.cjs'), page: path.join(__dirname, 'meeting-mini.html'), getMainWindow: () => mainWindow, getServerUrl: () => serverUrl });
   require('./mcp-authorization.cjs').registerMcpAuthorization({ ipcMain, BrowserWindow, session: require('electron').session, getWindow: () => mainWindow, getServerUrl: () => serverUrl });
   appBrowser = createAppBrowser({ electron: require('electron'), getWindow: () => mainWindow, serverUrl, dataRoot });

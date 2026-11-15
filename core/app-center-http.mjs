@@ -19,6 +19,7 @@ export async function appCenterRoute(req, res, url, { json: sendJson, readBody, 
       if (req.method !== 'POST') return json(res, 405, { error: '需要 POST' });
       if (url.pathname === '/api/app-center/bridge/poll') return json(res, 200, center.poll(body.clientId));
       if (url.pathname === '/api/app-center/bridge/result') return json(res, 200, { accepted: center.complete(body.clientId, body.id, body.result, body.error) });
+      if (url.pathname === '/api/app-center/bridge/close-browser') return json(res, 200, { closed: center.closeBrowser(body.browserId) });
       if (url.pathname === '/api/app-center/bridge/authorize') return json(res, 200, { app: center.authorize(body.appId, body.url) });
       if (url.pathname === '/api/app-center/bridge/observe') return json(res, 200, { app: center.observe(body.appId, body.url, body.loginState) });
     }

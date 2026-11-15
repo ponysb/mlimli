@@ -47,7 +47,7 @@ export function publishWindowsArtifacts({ root = ROOT, files, variants }) {
   return [...published].map(name => path.join(directory, name));
 }
 
-export function stageWindowsClient({ root = ROOT, output, legacy = false } = {}) {
+export function stageWindowsClient({ root = ROOT, output, legacy = false, nativePlatform = process.platform, nativeArch = process.arch } = {}) {
   const destination = path.resolve(output || path.join(root, 'release', `windows-${legacy ? 'legacy-ia32' : 'modern-x64'}-${Date.now()}`));
   if (fs.existsSync(destination) && fs.readdirSync(destination).length) throw new Error('打包目录必须为空，不会覆盖已有发布包');
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -87,6 +87,14 @@ export function stageWindowsClient({ root = ROOT, output, legacy = false } = {})
   write(appDirectory, 'package.json', JSON.stringify(appManifest, null, 2));
   write(runtimeDirectory, 'package.json', JSON.stringify({ name: 'mli-agent-runtime', version: manifest.version, private: true, type: 'module' }, null, 2));
   const terminalDependencies = copyTerminalDependencies(runtimeDirectory, ROOT);
+  const nativeRequire=createRequire(path.join(ROOT,'package.json'));
+  try {
+    const keyringManifest=JSON.parse(fs.readFileSync(nativeRequire.resolve('@napi-rs/keyring/package.json'),'utf8'));
+    const targetPrefix='@napi-rs/keyring-'+nativePlatform+'-'+nativeArch;
+    const installedNative=Object.keys(keyringManifest.optionalDependencies||{}).filter(name=>name===targetPrefix||name.startsWith(targetPrefix+'-')).filter(name=>{try{nativeRequire.resolve(name);return true;}catch{return false;}});
+    if(!installedNative.length)throw new Error('缺少目标平台 '+nativePlatform+'/'+nativeArch+' 的 @napi-rs/keyring 原生包，请先安装匹配版本 '+keyringManifest.version+' 的 optionalDependency');
+    copyTerminalDependencies(runtimeDirectory,ROOT,{packages:['@napi-rs/keyring',...installedNative]});
+  }catch(error){throw new Error('系统钥匙串依赖不完整：'+error.message);}
   createSandboxRepairBundle(runtimeDirectory, ROOT);
   for (const relative of ['core/sandbox-retry.mjs', 'core/windows-sandbox.mjs', 'core/sandbox-broker.mjs', 'core/sandbox-broker-worker.mjs']) {
     if (!fs.existsSync(path.join(runtimeDirectory, relative))) throw new Error(`Windows 发布包缺少关键沙箱文件：${relative}`);
@@ -124,7 +132,32 @@ export function executableArchitecture(file) {
   throw new Error(`不支持的 Windows 架构：${machine}`);
 }
 
+async function ensureWindowsKeyring(arch) {
+  const name = `@napi-rs/keyring-win32-${arch}-msvc`;
+  const target = path.join(ROOT, 'node_modules', name);
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'node_modules/@napi-rs/keyring/package.json'), 'utf8')).version;
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8')).packages[`node_modules/${name}`];
+  if (!lock || lock.version !== version || !lock.integrity || !lock.resolved) throw new Error(`钥匙串依赖没有锁定：${name}`);
+  try {
+    if (JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8')).version === version && fs.existsSync(path.join(target, `keyring.win32-${arch}-msvc.node`))) return;
+  } catch { /* npm skips the other architecture's optional dependency. */ }
+  console.log(`下载目标平台钥匙串 ${name}@${version}（校验锁文件哈希）`);
+  const response = await fetch(lock.resolved, { signal: AbortSignal.timeout(60000) });
+  if (!response.ok) throw new Error(`钥匙串下载失败：HTTP ${response.status}`);
+  const data = Buffer.from(await response.arrayBuffer());
+  const [algorithm, digest] = lock.integrity.split('-');
+  if (crypto.createHash(algorithm).update(data).digest('base64') !== digest) throw new Error('钥匙串依赖哈希不匹配');
+  const cache = path.join(ROOT, 'node_modules/.cache/mli-keyring');
+  fs.mkdirSync(cache, { recursive: true });
+  const archive = path.join(cache, `${arch}-${version}.tgz`);
+  fs.writeFileSync(archive, data);
+  fs.mkdirSync(target, { recursive: true });
+  await promisify(execFile)('tar', ['-xzf', archive, '--strip-components=1', '-C', target], { windowsHide: true });
+  if (!fs.existsSync(path.join(target, `keyring.win32-${arch}-msvc.node`))) throw new Error('钥匙串依赖解压不完整');
+}
+
 export async function ensureElectronDistribution(legacy) {
+  await ensureWindowsKeyring(legacy ? 'ia32' : 'x64');
   if (!legacy) {
     await promisify(execFile)(process.execPath, [path.join(ROOT, 'node_modules', 'electron', 'install.js')], { cwd: ROOT, windowsHide: true });
     return path.join(ROOT, 'node_modules', 'electron', 'dist');
@@ -207,7 +240,7 @@ async function main() {
       if (!legacy) assertGenOfficePackage(path.join(ROOT, 'resources/genoffice'), { platform: 'win32', arch: 'x64' });
       await buildFrontend({ configFile: path.join(ROOT, 'vite.config.js'), root: path.join(ROOT, 'react'), mode: legacy ? 'legacy' : 'production' });
       const electronDist = await ensureElectronDistribution(legacy);
-      const stage = stageWindowsClient({ legacy, output: path.join(working, variant) });
+      const stage = stageWindowsClient({ legacy, nativePlatform: 'win32', nativeArch: legacy ? 'ia32' : 'x64', output: path.join(working, variant) });
       await bundleCompatibility(stage);
       if (!legacy) await buildTui({ platform: 'win32', arch: 'x64', output: path.join(stage.runtimeDirectory, 'cli', 'bin') });
       if (!legacy) await installNodeRuntime(path.join(stage.destination, 'stage', 'node'), { platform: 'win32', arch: 'x64' });

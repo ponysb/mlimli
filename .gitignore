@@ -19,6 +19,7 @@ dist-legacy/
 logs/
 workspace/
 /local-speech/
+/local-tts/
 /meetings/
 /voice-profiles.json
 release/

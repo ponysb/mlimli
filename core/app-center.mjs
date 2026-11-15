@@ -9,7 +9,7 @@ import policy from './app-center-policy.cjs';
 export class AppCenter {
   constructor({ directory = path.join(DATA_ROOT, '.security', 'app-center'), event = emit, now = Date.now } = {}) {
     this.directory = directory; this.event = event; this.now = now;
-    this.apps = new Map(); this.jobs = new Map(); this.waiters = new Map(); this.bridge = null;
+    this.apps = new Map(); this.browsers = new Map(); this.jobs = new Map(); this.waiters = new Map(); this.bridge = null;
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const file = path.join(directory, 'apps.json');
     try { for (const app of JSON.parse(fs.readFileSync(file, 'utf8'))) { this.validate(app); app.agentAllowed ??= true; app.loginState ??= 'unknown'; this.apps.set(app.id, app); } }
@@ -140,11 +140,32 @@ export class AppCenter {
     });
   }
   openUrl(url, { sessionId, rootSessionId, signal, timeoutMs = 30000 } = {}) {
-    const target = policy.publicPageUrl(policy.appUrl(url).href), parsed = new URL(target);
+    const target = policy.appUrl(url).href, parsed = new URL(target);
     const browserId = 'browser-' + crypto.randomUUID();
-    const app = { id: browserId, name: parsed.hostname, url: target, origins: [parsed.origin], transient: true, status: 'authorized', agentAllowed: true };
-    this.event('browser_open_required', { browserId, url: target, sessionId, rootSessionId });
-    return this.commandTarget({ appId: browserId, app, action: 'open_url', args: { url: target }, signal, timeoutMs });
+    const app = { id: browserId, name: parsed.hostname, url: policy.publicPageUrl(target), origins: [parsed.origin], transient: true, status: 'authorized', agentAllowed: true };
+    this.browsers.set(browserId, { app, sessionId });
+    try {
+      const pending = this.commandTarget({ appId: browserId, app, action: 'open_url', args: { url: target }, signal, timeoutMs });
+      this.event('browser_open_required', { browserId, url: policy.publicPageUrl(target), sessionId, rootSessionId });
+      return pending.then(result => ({ ...result, browser_id: browserId }), error => { this.browsers.delete(browserId); throw error; });
+    } catch (error) { this.browsers.delete(browserId); throw error; }
+  }
+  browserCommand(browserId, action, args = {}, { sessionId, signal, timeoutMs = 20000 } = {}) {
+    const browser = this.browsers.get(browserId);
+    if (!browser) throw new Error('临时网页不存在，请使用 open_url 返回的 browser_id；应用台请使用 app_* 和 app_id');
+    if (!sessionId || browser.sessionId !== sessionId) throw new Error('此 browser_id 不属于当前会话');
+    if (!['snapshot', 'click', 'type', 'press', 'scroll', 'navigate', 'close'].includes(action)) throw new Error('不支持的浏览器操作');
+    if (action === 'navigate') policy.appUrl(args.url);
+    const pending = this.commandTarget({ appId: browserId, app: browser.app, action, args, signal, timeoutMs });
+    return pending.then(result => {
+      if (action === 'close') this.closeBrowser(browserId);
+      return { ...result, browser_id: browserId };
+    });
+  }
+  closeBrowser(browserId) {
+    if (!this.browsers.delete(browserId)) return false;
+    for (const job of [...this.jobs.values()]) if (job.appId === browserId) job.finish(new Error('临时网页已关闭'));
+    return true;
   }
   waitLogin(appId, { sessionId, rootSessionId, signal, timeoutMs = 600000 } = {}) {
     if (signal?.aborted) throw new Error('任务已停止');
@@ -160,7 +181,7 @@ export class AppCenter {
     });
   }
   cancelApp(id) { for (const w of [...this.waiters.values()]) if (w.appId === id) w.finish(new Error('用户取消了应用授权')); for (const j of [...this.jobs.values()]) if (j.appId === id) j.finish(new Error('应用授权已撤销')); }
-  shutdown() { for (const id of this.apps.keys()) this.cancelApp(id); this.bridge = null; }
+  shutdown() { for (const id of this.apps.keys()) this.cancelApp(id); for (const job of [...this.jobs.values()]) job.finish(new Error('内置浏览器已关闭')); this.browsers.clear(); this.bridge = null; }
 }
 let instance;
 export function appCenter() { return instance ||= new AppCenter(); }

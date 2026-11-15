@@ -1,3 +1,7 @@
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { validateSshUploadSize } from '../shared/ssh-upload.mjs';
+import { decodeText, encodeText } from './text-encoding.mjs';
 import { compareMonitorSnapshots } from './ssh-monitor-metrics.mjs';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -87,20 +91,18 @@ export async function listSshHostDirectory(connectionId, requestedPath = '/') {
   return { path: absolute, entries };
 }
 
-export async function readSshHostTextFile(connectionId, requestedPath) {
+export async function readSshHostTextFile(connectionId, requestedPath, options = {}) {
   const absolute = normalizeSshHostPath(requestedPath), sftp = await sftpFor(connectionId);
   await assertHostPathNoSymlink(sftp, absolute);
   const attrs = await call(sftp, 'lstat', absolute);
   if (!isFile(attrs) || Number(attrs.size) > MAX_TEXT_BYTES) throw new Error('仅支持读取 512 KB 以内的普通文件');
   const data = Buffer.from(await call(sftp, 'readFile', absolute));
   if (data.length > MAX_TEXT_BYTES) throw new Error('文件在读取期间增长，已超过 512 KB 文本预览上限，请下载到本地打开');
-  if (data.includes(0)) throw new Error('该文件为二进制文件，文本编辑器不支持打开');
-  try { new TextDecoder('utf-8', { fatal: true }).decode(data); } catch { throw new Error('该文件不是 UTF-8 文本，请下载到本地使用相应编码打开'); }
-  return { path: absolute, content: data.toString('utf8'), size: data.length };
+  return { path: absolute, ...decodeText(data, options.encoding), size: data.length };
 }
 
-export async function writeSshHostTextFile(connectionId, requestedPath, content) {
-  const absolute = normalizeSshHostPath(requestedPath), data = Buffer.from(String(content ?? ''), 'utf8');
+export async function writeSshHostTextFile(connectionId, requestedPath, content, options = {}) {
+  const absolute = normalizeSshHostPath(requestedPath), data = encodeText(content, options);
   if (data.length > MAX_WRITE_BYTES) throw new Error('文件超过 5 MB 写入上限');
   const sftp = await sftpFor(connectionId), parent = path.posix.dirname(absolute);
   await assertHostPathNoSymlink(sftp, parent);
@@ -130,6 +132,30 @@ export async function readSshHostFileBytes(connectionId, requestedPath, { maxByt
   return { path: absolute, name: path.posix.basename(absolute), size: Number(attrs.size) || 0, content: Buffer.from(await call(sftp, 'readFile', absolute)) };
 }
 
+// Upload through a bounded stream, retaining backpressure through SFTP.
+export async function uploadSshHostFile(connectionId, requestedPath, source, expectedSize) {
+  validateSshUploadSize(expectedSize);
+  const absolute = normalizeSshHostPath(requestedPath);
+  if (absolute === '/') throw new Error('不能修改服务器根目录');
+  const sftp = await sftpFor(connectionId);
+  await assertHostPathNoSymlink(sftp, path.posix.dirname(absolute));
+  try { await call(sftp, 'lstat', absolute); throw new Error('目标名称已存在'); }
+  catch (error) { if (error.code !== 2) throw error; }
+  const temporary = path.posix.join(path.posix.dirname(absolute), '.mli-upload-' + crypto.randomUUID() + '.tmp');
+  let received = 0;
+  const counter = new Transform({ transform(chunk, encoding, done) {
+    received += chunk.length;
+    try { validateSshUploadSize(received); if (received > expectedSize) throw new Error('上传文件大小不匹配'); done(null, chunk); }
+    catch (error) { done(error); }
+  }});
+  try {
+    await pipeline(source, counter, sftp.createWriteStream(temporary, { mode: 0o644, flags: 'wx' }));
+    if (received !== expectedSize) throw new Error('上传未完成，文件大小不匹配');
+    await call(sftp, 'rename', temporary, absolute);
+    return { path: absolute, size: received };
+  } finally { try { await call(sftp, 'unlink', temporary); } catch {} }
+}
+
 // Desktop mutations use SFTP operations; names never become shell commands.
 export async function mutateSshHostFile(connectionId, operation) {
   const { action } = operation;
@@ -145,7 +171,12 @@ export async function mutateSshHostFile(connectionId, operation) {
       if (typeof operation.content !== 'string' || operation.content.length > 14 * 1024 * 1024 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(operation.content)) throw new Error('上传文件格式无效或超过 10 MB');
       const bytes = Buffer.from(operation.content, 'base64');
       if (bytes.length > 10 * 1024 * 1024) throw new Error('上传文件超过 10 MB');
-      await call(sftp, 'writeFile', absolute, bytes, { mode: 0o644, flags: 'wx' });
+      const temporary = path.posix.join(path.posix.dirname(absolute), '.mli-upload-' + crypto.randomUUID() + '.tmp');
+      try {
+        await call(sftp, 'writeFile', temporary, bytes, { mode: 0o644, flags: 'wx' });
+        // SFTP v3 rename refuses existing destinations, unlike POSIX rename.
+        await call(sftp, 'rename', temporary, absolute);
+      } finally { try { await call(sftp, 'unlink', temporary); } catch {} }
     }
     return { path: absolute };
   }
@@ -259,7 +290,7 @@ export async function listSshWorkspaceDirectory(connectionId, relativePath = '')
   return { path: target.relative, root, entries };
 }
 
-export async function readSshWorkspaceFile(connectionId, relativePath) {
+export async function readSshWorkspaceFile(connectionId, relativePath, options = {}) {
   const { root } = connectionRoot(connectionId), target = resolveRemote(root, relativePath, { allowRoot: false });
   const sftp = await sftpFor(connectionId);
   await assertNoSymlink(sftp, root, target.absolute);
@@ -270,13 +301,20 @@ export async function readSshWorkspaceFile(connectionId, relativePath) {
   if (!TEXT_EXTENSIONS.has(ext)) throw new Error('远程预览仅支持文本文件');
   const data = await call(sftp, 'readFile', target.absolute);
   const buffer = Buffer.from(data);
-  if (buffer.includes(0)) throw new Error('远程文件包含二进制数据，不能作为文本读取');
-  return { path: target.relative, name: path.posix.basename(target.absolute), size: buffer.length, modified: Number(attrs.mtime) * 1000 || 0, kind: 'text', mime: 'text/plain; charset=utf-8', content: buffer.toString('utf8') };
+  if (buffer.length > MAX_TEXT_BYTES) throw new Error('远程文本文件超过 512 KB 读取上限');
+  const decoded = decodeText(buffer, options.encoding);
+  return { path: target.relative, name: path.posix.basename(target.absolute), size: buffer.length, modified: Number(attrs.mtime) * 1000 || 0, kind: 'text', mime: 'text/plain; charset=utf-8', ...decoded };
 }
 
-export async function writeSshWorkspaceFile(connectionId, relativePath, content) {
+export async function writeSshWorkspaceFile(connectionId, relativePath, content, options = {}) {
   const { root } = connectionRoot(connectionId), target = resolveRemote(root, relativePath, { allowRoot: false });
-  const text = String(content ?? ''), data = Buffer.from(text, 'utf8');
+  const text = String(content ?? '');
+  let format = options;
+  if (!options.encoding) {
+    try { const existing = await readSshWorkspaceFile(connectionId, relativePath); format = { encoding: existing.encoding, bom: existing.bom }; }
+    catch (error) { if (error.code !== 2) throw error; }
+  }
+  const data = encodeText(text, format);
   if (data.length > MAX_WRITE_BYTES) throw new Error('远程文本文件超过 5 MB 写入上限');
   const sftp = await sftpFor(connectionId);
   const parent = path.posix.dirname(target.absolute);
@@ -297,7 +335,7 @@ export async function writeSshWorkspaceFile(connectionId, relativePath, content)
     try { await call(sftp, 'unlink', temporary); } catch {}
     throw error;
   }
-  return { path: target.relative, size: data.length, content: text };
+  return { path: target.relative, name: path.posix.basename(target.absolute), kind: 'text', mime: 'text/plain; charset=utf-8', modified: Date.now(), size: data.length, content: text, encoding: format.encoding || 'utf-8', bom: Boolean(format.bom) };
 }
 
 export async function createSshWorkspaceDirectory(connectionId, relativePath) {
@@ -689,13 +727,26 @@ function execFixed(client, command, timeoutMs = 5000) {
   });
 }
 
-export async function readSshServerMetrics(connectionId, { mountPath } = {}) {
+const metricRequests = new WeakMap();
+export function readSshServerMetrics(connectionId, options = {}) {
+  const client = getSshSessionClient(connectionId), key = options.mountPath || getSshConnection(connectionId)?.workspaceRoot || '/';
+  let cache = metricRequests.get(client); if(!cache){cache=new Map();metricRequests.set(client,cache);}
+  const previous=cache.get(key);
+  if(previous && (previous.pending || (!options.force && Date.now()-previous.at<1500))) return previous.promise;
+  const entry={pending:true,at:Date.now()};
+  entry.promise=sampleSshServerMetrics(connectionId,options).finally(()=>{entry.pending=false;});
+  cache.set(key,entry);return entry.promise;
+}
+async function sampleSshServerMetrics(connectionId, { mountPath } = {}) {
   const client = getSshSessionClient(connectionId);
   const diskPath = mountPath || getSshConnection(connectionId)?.workspaceRoot;
   const pathArg = diskPath ? ` '${String(diskPath).replaceAll("'", "'\\''")}'` : " '/'";
   const command = 'awk \'{print "MLI_CPU:" $0}\' /proc/stat 2>/dev/null; awk \'/^(MemTotal|MemAvailable|MemFree|Buffers|Cached|SReclaimable|Shmem|SwapTotal|SwapFree):/{print "MLI_MEM:" $0}\' /proc/meminfo 2>/dev/null; awk \'{print "MLI_LOAD:" $0}\' /proc/loadavg 2>/dev/null; awk \'{print "MLI_UPTIME:" $1}\' /proc/uptime 2>/dev/null; ps -eo pid,comm,%cpu,%mem --sort=-%cpu 2>/dev/null | head -n 6 | awk \'{print "MLI_PROCESSES:" $0}\'; if command -v df >/dev/null 2>&1; then df -Pk' + pathArg + ' 2>/dev/null | tail -n 1 | awk \'{print "MLI_DISK:" $2 ":" $3 ":" $4 ":" $5}\'; fi';
   try {
     const extendedCommand = command + `; awk '{print "MLI_NET:" $0}' /proc/net/dev 2>/dev/null; awk '{print "MLI_IO:" $0}' /proc/diskstats 2>/dev/null; df -PTk -x tmpfs -x devtmpfs -x squashfs 2>/dev/null | tail -n +2 | head -n 80 | awk '{print "MLI_MOUNTS:" $0}'; if [ -r /etc/os-release ]; then . /etc/os-release; printf 'MLI_SYSTEM:os\\t%s\\n' "$PRETTY_NAME"; fi; printf 'MLI_SYSTEM:kernel\\t%s\\n' "$(uname -sr)"; printf 'MLI_SYSTEM:hostname\\t%s\\n' "$(hostname)"; printf 'MLI_SYSTEM:timezone\\t%s\\n' "$(date +'%Z %z')"; true`;
+    const latencyStart = performance.now();
+    await execFixed(client, "printf 'MLI_PONG\\n'");
+    const latencyMs = Math.round((performance.now() - latencyStart) * 10) / 10;
     const first = await execFixed(client, extendedCommand);
     await new Promise(resolve => setTimeout(resolve, 180));
     const second = await execFixed(client, extendedCommand);
@@ -705,6 +756,7 @@ export async function readSshServerMetrics(connectionId, { mountPath } = {}) {
     metrics.cpu = before && after ? { cores: after.cores, utilizationPercent: after.utilizationSince(before) } : null;
 
     Object.assign(metrics, compareMonitorSnapshots(first,second));
+    metrics.latencyMs = latencyMs;
     metrics.available = metrics.supported;
     const disk = second.split(/\r?\n/).find(line => line.startsWith('MLI_DISK:'))?.split(':');
     metrics.disk = disk?.length === 5 && disk.slice(1, 4).every(v => /^\d+$/.test(v)) && /^\d+%$/.test(disk[4]) && Number(disk[1]) > 0 && Number(disk[2]) + Number(disk[3]) > 0 ? { totalBytes: Number(disk[1]) * 1024, usedBytes: Number(disk[2]) * 1024, availableBytes: Number(disk[3]) * 1024, usedPercent: Math.round(Number(disk[2]) / (Number(disk[2]) + Number(disk[3])) * 1000) / 10, path: diskPath || '/' } : null;

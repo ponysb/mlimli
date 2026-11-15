@@ -6,10 +6,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as icons from 'lucide-react';
 import { transformWithOxc } from 'vite';
 import { clock, meetingDuration } from '../react/src/voice-format.mjs';
+import { useLogFollow } from '../react/src/use-log-follow.mjs';
 
 const source = readFileSync(new URL('../react/src/MeetingWorkspace.jsx', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace('export default function', 'function');
 const transformed = await transformWithOxc(source, 'meeting-fixture.jsx', { jsx: { runtime: 'classic' } });
-const MeetingWorkspace = new Function('React', 'icons', 'clock', `const { ArrowLeft, Check, Download, FileText, LoaderCircle, Mic, Minimize2, Monitor, Square, Video, X } = icons; ${transformed.code}; return MeetingWorkspace;`)(React, icons, clock);
+const MeetingWorkspace = new Function('React', 'icons', 'clock', 'useLogFollow', `const { ArrowLeft, Check, Download, FileText, LoaderCircle, Mic, Minimize2, Monitor, Pause, Play, Square, Video, X } = icons; ${transformed.code}; return MeetingWorkspace;`)(React, icons, clock, useLogFollow);
 
 test('participant names and roles sit below actions in the left panel and saved transcripts stay visible', () => {
   const markup = renderToStaticMarkup(React.createElement(MeetingWorkspace, { meeting: { id: 'saved-meeting', title: '需求评审', speechModelId: 'sensevoice', participants: { 'speaker-1': { name: '小李', role: '开发' } }, segments: [{ id: 1, text: '周五交付', speaker: 'speaker-1', start: 1 }] }, phase: 'finished', status: { model: '当前已切换的模型', models: [{ id: 'sensevoice', name: 'SenseVoice' }] }, mode: 'audio', elapsed: 35, speakers: ['speaker-1'] }));

@@ -10,23 +10,23 @@ function inside(root, value) {
   if (!target.startsWith(path.resolve(root) + path.sep)) throw new Error('安装包路径越界');
   return target;
 }
-function fileFor(ref) {
-  const file = STT_CATALOG.files[ref.sha256];
+function fileFor(ref, catalog = STT_CATALOG) {
+  const file = catalog.files[ref.sha256];
   if (!file || !Number.isSafeInteger(file.size) || file.size < 1) throw new Error(`资源清单缺少文件：${ref.sha256}`);
   return { ...ref, filename: file.filename, size: file.size, sourceURL: file.sourceURL };
 }
-function selectedRefs(model, runtime, arch) {
+function selectedRefs(model, runtime, arch, catalog = STT_CATALOG) {
   const roles = arch === 'ia32' ? new Set(['vad', 'speaker']) : new Set(['vad', 'speaker', 'preview']);
-  return [...STT_CATALOG.shared.filter(item => roles.has(item.role)), ...model.artifacts, runtime.python, ...runtime.wheels, ...(runtime.native ? [runtime.native] : [])].map(fileFor);
+  return [...catalog.shared.filter(item => roles.has(item.role)), ...model.artifacts, runtime.python, ...runtime.wheels, ...(runtime.native ? [runtime.native] : [])].map(ref => fileFor(ref, catalog));
 }
-async function makeManifest(model, platform, arch, accelerator, sourceReport) {
-  const catalogModel = STT_CATALOG.models.find(item => item.id === model.id);
+async function makeManifest(model, platform, arch, accelerator, sourceReport, catalog = STT_CATALOG) {
+  const catalogModel = catalog.models.find(item => item.id === model.id);
   if (!catalogModel || !catalogModel.enabled) throw new Error('此语音模型没有可用的客户端资源清单');
   if (arch === 'ia32' && !['paraformer', 'sensevoice'].includes(model.id)) throw new Error('此模型需要 64 位系统');
-  const candidates = STT_CATALOG.runtimes.filter(item => item.platform === platform && item.arch === arch && item.engine === model.engine && item.enabled);
+  const candidates = catalog.runtimes.filter(item => item.platform === platform && item.arch === arch && item.engine === model.engine && item.enabled);
   const runtime = candidates.find(item => item.accelerator === accelerator) || candidates.find(item => item.accelerator === 'cpu');
   if (!runtime) throw new Error(`没有 ${platform}/${arch}/${model.engine} 的客户端运行环境`);
-  const files = selectedRefs(catalogModel, runtime, arch);
+  const files = selectedRefs(catalogModel, runtime, arch, catalog);
   await Promise.all(files.map(async file => { file.sources = await assetSources(file, { platform, arch, accelerator }); }));
   const unresolved = files.filter(file => !file.sources?.length).map(file => file.filename);
   if (unresolved.length) throw new Error(`无法从国内 PyPI 源解析依赖文件：${unresolved.slice(0, 8).join('、')}${unresolved.length > 8 ? ` 等 ${unresolved.length} 个文件` : ''}。请稍后重试或检查镜像网络。`);
@@ -35,12 +35,12 @@ async function makeManifest(model, platform, arch, accelerator, sourceReport) {
     const detail = checks.map(item => `${item.name}: ${item.error || '不可用'}`).join('；');
     throw new Error(`下载源检查失败，未找到可用源。${detail}。请检查网络、代理或防火墙后重试。`);
   }
-  const artifacts = files.filter(file => catalogModel.artifacts.some(item => item.sha256 === file.sha256) || STT_CATALOG.shared.some(item => item.sha256 === file.sha256));
+  const artifacts = files.filter(file => catalogModel.artifacts.some(item => item.sha256 === file.sha256) || catalog.shared.some(item => item.sha256 === file.sha256));
   return { schema: 2, model: { id: catalogModel.id, name: catalogModel.name, directory: catalogModel.directory, version: catalogModel.version, engine: catalogModel.engine }, runtime: { ...runtime, python: files.find(file => file.sha256 === runtime.python.sha256), wheels: runtime.wheels.map(ref => files.find(file => file.sha256 === ref.sha256)), native: runtime.native ? files.find(file => file.sha256 === runtime.native.sha256) : null }, artifacts, totalBytes: files.reduce((sum, file) => sum + file.size, 0), sourceChecks: checks, sourcePolicy };
 }
 export { makeManifest as buildSpeechManifest };
-export async function installOfficialPackage({ model, platform, arch, accelerator, home, stage, plan = () => {}, download, command, extractZip, sourceReport = () => {}, fileStatus = () => {}, source }) {
-  const manifest = await makeManifest(model, platform, arch, accelerator, sourceReport);
+export async function installOfficialPackage({ model, platform, arch, accelerator, home, stage, plan = () => {}, download, command, extractZip, sourceReport = () => {}, fileStatus = () => {}, source, catalog = STT_CATALOG }) {
+  const manifest = await makeManifest(model, platform, arch, accelerator, sourceReport, catalog);
   const cache = path.join(home, 'packages'); fs.mkdirSync(cache, { recursive: true });
   const packageReceipt = path.join(home, `package-${model.id}.json`);
   fs.writeFileSync(packageReceipt + '.tmp', JSON.stringify(manifest)); fs.renameSync(packageReceipt + '.tmp', packageReceipt);

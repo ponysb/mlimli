@@ -1,8 +1,8 @@
 const path = require('node:path');
 
-const COMPACT = { width: 268, height: 76 };
-const EXPANDED = { width: 384, height: 500 };
-const ACTIVE_PHASES = new Set(['starting', 'recording', 'stopping', 'save-error']);
+const COMPACT = { width: 208, height: 48 };
+const EXPANDED = { width: 320, height: 300 };
+const ACTIVE_PHASES = new Set(['starting', 'recording', 'pausing', 'paused', 'resuming', 'stopping', 'save-error']);
 
 function trustedMain(event, win, serverUrl) {
   if (!win || win.isDestroyed?.() || event.sender !== win.webContents) return false;

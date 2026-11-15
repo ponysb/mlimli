@@ -3,6 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const dns = require('node:dns').promises;
 const { appUrl, privateHost, publicPageUrl } = require('../core/app-center-policy.cjs');
+const { loadBrowserPage } = require('./browser-navigation.cjs');
 
 // Scripts are fixed, with JSON-encoded data arguments; there is no arbitrary JS
 // evaluation or Cookie/storage API exposed to the model or workbench renderer.
@@ -95,11 +96,11 @@ function elementPickerScript(action) {
 
 function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowLocal = false }) {
   const { app, BrowserView, WebContentsView, BrowserWindow, Menu, dialog, session, shell, clipboard } = electron;
-  const views = new Map(), popups = new Map(), jobs = new Map();
+  const views = new Map(), creating = new Map(), popups = new Map(), jobs = new Map();
   const extensionDirectory = path.join(dataRoot, '.security', 'browser');
   const extensionFile = path.join(extensionDirectory, 'extensions.json');
   const clientId = crypto.randomUUID();
-  let timer, busy = false, stopped = false, activeId, surface = null, attached = null, attachedSurface = null;
+  let timer, busy = false, stopped = false, activeId, surface = null, attached = null, attachedSurface = null, occluded = false;
   const pagePreload = path.join(__dirname, 'browser-page-preload.cjs');
   fs.mkdirSync(extensionDirectory, { recursive: true, mode: 0o700 });
   const downloadsDirectory = app?.getPath?.('downloads') || path.join(dataRoot, 'downloads');
@@ -143,6 +144,7 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
     const result = await response.json(); if (!response.ok) throw new Error(result.error || '应用台连接失败'); return result;
   }
   const validateUrl = value => testAllowLocal ? new URL(value) : appUrl(value);
+  const loadPage = (item, url, job) => loadBrowserPage(item.contents, url, { validateUrl, isCancelled: () => job?.cancelled === true });
   async function safeNetwork(value) {
     if (testAllowLocal) return true;
     const url = appUrl(value);
@@ -150,7 +152,8 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
     if (!addresses.length || addresses.some(a => privateHost(a.address))) throw new Error('应用网络请求解析到本机或内网，已阻止');
     return true;
   }
-  function state(item) { return { appId: item.app.id, browserId: item.app.transient ? item.app.id : undefined, transient: item.app.transient === true, url: item.contents.getURL() ? publicPageUrl(item.contents.getURL()) : '', title: item.contents.getTitle(), loading: item.contents.isLoading(), canGoBack: item.contents.canGoBack(), canGoForward: item.contents.canGoForward() }; }
+  const history = contents => contents.navigationHistory || contents;
+  function state(item) { return { appId: item.app.id, browserId: item.app.transient ? item.app.id : undefined, transient: item.app.transient === true, url: item.contents.getURL() ? publicPageUrl(item.contents.getURL()) : '', title: item.contents.getTitle(), loading: item.contents.isLoading(), canGoBack: history(item.contents).canGoBack(), canGoForward: history(item.contents).canGoForward() }; }
   function notify(item) { const win = getWindow(); if (win && !win.isDestroyed()) win.webContents.send('app-browser-changed', state(item)); }
   function observeNavigation(item, url) {
     item.revision++;
@@ -158,7 +161,7 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
   }
   function attach() {
     const win = getWindow(); if (!win || win.isDestroyed()) return;
-    const item = surface && surface.width >= 30 && surface.height >= 30 ? views.get(activeId) : null;
+    const item = !occluded && surface && surface.width >= 30 && surface.height >= 30 ? views.get(activeId) : null;
     if (attached !== item) {
       if (attached) { try { if (attached.modern) win.contentView.removeChildView(attached.view); else win.removeBrowserView(attached.view); } catch {} }
       attached = null; attachedSurface = null;
@@ -213,8 +216,16 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
     return true;
   }
   async function ensure(app) {
-    let item = views.get(app.id);
+    const item = views.get(app.id);
     if (item && !item.contents.isDestroyed()) { item.app = app; return item; }
+    // UI activation and bridge polling can arrive together, before proxy and
+    // extension setup finishes. They must share one native page and queue.
+    if (creating.has(app.id)) return creating.get(app.id);
+    const pending = createView(app);
+    creating.set(app.id, pending);
+    try { return await pending; } finally { creating.delete(app.id); }
+  }
+  async function createView(app) {
     // Electron extensions require persistent sessions. Every plain web tab gets
     // its own profile, which is cleared when the tab closes.
     const partition = app.transient ? 'persist:mli-browser-' + app.id : 'persist:mli-app-' + app.id;
@@ -244,7 +255,7 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
     const webPreferences = { session: appSession, preload: pagePreload, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, allowRunningInsecureContent: false, spellcheck: false, backgroundThrottling: false };
     const modern = typeof WebContentsView === 'function' && typeof getWindow()?.contentView?.addChildView === 'function';
     const view = modern ? new WebContentsView({ webPreferences }) : new BrowserView({ webPreferences });
-    item = { app, view, contents: view.webContents, modern, appSession, chain: Promise.resolve(), observations: Promise.resolve(), revision: 0, agentMode: false, pickerActive: false, lastObserved: 0, visitedOrigins: new Set(), history: [], downloads: [], mobileEmulation: false };
+    const item = { app, view, contents: view.webContents, modern, appSession, chain: Promise.resolve(), observations: Promise.resolve(), revision: 0, agentMode: false, pickerActive: false, lastObserved: 0, visitedOrigins: new Set(), history: [], downloads: [], mobileEmulation: false };
     views.set(app.id, item);
     const setupContents = (contents, popup) => {
       const checkNavigation = (event, url) => { try { validateUrl(url); } catch { event.preventDefault(); } };
@@ -252,7 +263,12 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
       contents.on('will-redirect', checkNavigation);
       contents.setWindowOpenHandler(({ url }) => {
         try { validateUrl(url); } catch { return { action: 'deny' }; }
-        if (item.agentMode) return { action: 'deny' };
+        if (item.agentMode) {
+          // Agent clicks commonly target a new tab. Keep the navigation inside
+          // this controlled page so the next snapshot can observe its result.
+          loadBrowserPage(contents, url, { validateUrl }).catch(() => {});
+          return { action: 'deny' };
+        }
         return { action: 'allow', overrideBrowserWindowOptions: { parent: getWindow(), width: 1000, height: 760, autoHideMenuBar: true, webPreferences } };
       });
       contents.on('did-create-window', child => { popups.set(child, app.id); setupContents(child.webContents, true); child.on('closed', () => popups.delete(child)); });
@@ -282,17 +298,24 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
     const item = await ensure(app); item.agentMode = false; activeId = appId; attach();
     const target = url || item.contents.getURL() || app.url;
     validateUrl(target);
-    if (url || !item.contents.getURL()) await item.contents.loadURL(target);
+    if (url || !item.contents.getURL()) await loadPage(item, target);
     notify(item); return state(item);
   }
-  async function openUrl(url, browserId = 'browser-' + crypto.randomUUID()) {
+  async function openUrl(url, browserId = 'browser-' + crypto.randomUUID(), activateOnly = false) {
     const target = validateUrl(url).href;
     const parsed = new URL(target);
     const app = { id: browserId, name: parsed.hostname, url: target, origins: [parsed.origin], transient: true, status: 'authorized', agentAllowed: true };
-    const item = await ensure(app); item.agentMode = false; activeId = browserId; attach();
-    if (publicPageUrl(item.contents.getURL() || target) !== publicPageUrl(target)) await item.contents.loadURL(target);
-    else if (!item.contents.getURL()) await item.contents.loadURL(target);
-    notify(item); return state(item);
+    const item = await ensure(app); activeId = browserId; attach();
+    // Selecting an existing tab only presents its current page. In particular,
+    // do not replay a stale pre-redirect URL while the Agent is navigating.
+    if (activateOnly) { notify(item); return state(item); }
+    const pending = item.chain.catch(() => {}).then(async () => {
+      item.agentMode = false;
+      if (item.contents.getURL() !== target) await loadPage(item, target);
+      notify(item); return state(item);
+    });
+    item.chain = pending;
+    return pending;
   }
   async function guard(item, { requirePage = true } = {}) {
     if (requirePage && item.contents.isLoadingMainFrame()) throw new Error('应用页面正在加载，请稍后重试');
@@ -305,19 +328,22 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
     return app;
   }
   async function execute(job) {
+    if (job.app.transient && job.action !== 'open_url' && !views.has(job.app.id)) throw new Error('临时网页已关闭，请重新调用 open_url');
     const item = await ensure(job.app);
     const operation = async () => {
       if (job.cancelled) throw new Error('任务已停止');
+      if (job.action === 'close' && job.app.transient) { await closeTransient(job.app.id); return { ok: true }; }
       if (job.action === 'open') {
         const url = validateUrl(job.args.url || job.app.url);
         const current = item.contents.getURL();
-        if (!current || publicPageUrl(current) !== publicPageUrl(url.href)) { item.agentMode = false; await item.contents.loadURL(url.href); }
+        if (!current || publicPageUrl(current) !== publicPageUrl(url.href)) { item.agentMode = false; await loadPage(item, url.href, job); }
         return state(item);
       }
       if (job.action === 'open_url') {
         const url = validateUrl(job.args.url || job.app.url);
-        activeId = job.app.id; attach(); item.agentMode = true;
-        if (!item.contents.getURL() || publicPageUrl(item.contents.getURL()) !== publicPageUrl(url.href)) await item.contents.loadURL(url.href);
+        // Agent pages remain detached until the user explicitly selects a tab.
+        item.agentMode = true;
+        if (item.contents.getURL() !== url.href) await loadPage(item, url.href, job);
         const result = await item.contents.executeJavaScriptInIsolatedWorld(999, [{ code: snapshotScript(crypto.randomUUID()) }]);
         notify(item);
         return { ...result, browser_id: job.app.id, url: publicPageUrl(item.contents.getURL()) };
@@ -325,7 +351,13 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
       // Navigation replaces the current page, which may still be blank after
       // a restart. Validate the destination and authorization independently.
       const navigationTarget = job.action === 'navigate' ? validateUrl(job.args.url) : null;
-      const app = await guard(item, { requirePage: job.action !== 'navigate' }), wc = item.contents;
+      const app = item.app.transient ? item.app : await guard(item, { requirePage: job.action !== 'navigate' });
+      const wc = item.contents;
+      if (item.app.transient && job.action !== 'navigate') {
+        if (wc.isLoadingMainFrame()) throw new Error('临时网页正在加载，请重新读取页面');
+        if (!wc.getURL() || wc.getURL() === 'about:blank') throw new Error('临时网页尚未打开，请重新调用 open_url');
+        validateUrl(wc.getURL());
+      }
       item.app = app; item.agentMode = true;
       if (job.cancelled) throw new Error('任务已停止');
       let result = { ok: true };
@@ -353,25 +385,43 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
         if (!Number.isFinite(delta) || Math.abs(delta) > 5000) throw new Error('滚动距离无效');
         await evaluate(`window.scrollBy(0, ${JSON.stringify(delta)})`);
       } else if (job.action === 'navigate') {
-        await wc.loadURL(navigationTarget.href);
+        await loadPage(item, navigationTarget.href, job);
       } else throw new Error('不支持的应用操作');
       return { ...result, url: publicPageUrl(wc.getURL()) };
     };
     const promise = item.chain.catch(() => {}).then(async () => {
       let timeout;
+      if (job.cancelled) throw new Error('任务已停止');
+      item.runningJob = job;
       try {
         return await Promise.race([operation(), new Promise((_, reject) => {
           timeout = setTimeout(() => { job.cancelled = true; item.contents.stop(); reject(new Error('应用页面操作超过 15 秒，请刷新页面后重试')); }, 15000);
         })]);
-      } finally { clearTimeout(timeout); }
+      } finally { clearTimeout(timeout); if (item.runningJob === job) item.runningJob = null; }
     });
     item.chain = promise; return promise;
+  }
+  async function closeTransient(browserId) {
+    const item = views.get(browserId);
+    if (!item?.app.transient) return false;
+    if (activeId === browserId) { activeId = null; attach(); }
+    if (!item.contents.isDestroyed()) item.contents.close();
+    views.delete(browserId);
+    for (const origin of item.visitedOrigins) await item.appSession.clearStorageData({ origin });
+    await item.appSession.clearCache();
+    return true;
   }
   async function poll() {
     if (busy || stopped) return; busy = true;
     try {
       const result = await request('/bridge/poll', { clientId });
-      for (const [id, job] of jobs) if (!result.activeJobIds.includes(id)) { job.cancelled = true; const item = views.get(job.app.id); item?.contents.stop(); }
+      for (const [id, job] of jobs) if (!job.cancelled && !result.activeJobIds.includes(id)) {
+        job.cancelled = true;
+        const item = views.get(job.app.id);
+        // A cancelled queued/completed job does not own the current navigation.
+        // Stopping its WebContents here would abort a later user-initiated load.
+        if (item?.runningJob === job) item.contents.stop();
+      }
       for (const job of result.jobs) {
         jobs.set(job.id, job);
         execute(job).then(result => request('/bridge/result', { clientId, id: job.id, result }), error => request('/bridge/result', { clientId, id: job.id, error: error.message })).catch(() => {}).finally(() => jobs.delete(job.id));
@@ -381,16 +431,11 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
   return {
     start() { stopped = false; poll(); timer = setInterval(poll, 500); timer.unref(); },
     async open(appId) { return open(appId); },
-    async openUrl(data) { return openUrl(data.url, data.browserId); },
+    async openUrl(data) { return openUrl(data.url, data.browserId, data.activateOnly === true); },
     async closeBrowser(browserId) {
-      const item = views.get(browserId);
-      if (!item?.app.transient) return false;
-      if (activeId === browserId) { activeId = null; attach(); }
-      if (!item.contents.isDestroyed()) item.contents.close();
-      views.delete(browserId);
-      for (const origin of item.visitedOrigins) await item.appSession.clearStorageData({ origin });
-      await item.appSession.clearCache();
-      return true;
+      const closed = await closeTransient(browserId);
+      if (closed) await request('/bridge/close-browser', { browserId }).catch(() => {});
+      return closed;
     },
     listExtensions() {
       return extensionPaths().map(configuredPath => {
@@ -480,6 +525,10 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
       if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('app-browser-copied', { browserId: item.app.transient ? item.app.id : undefined, message: '元素信息已复制' });
       return true;
     },
+    occlude(value) {
+      if (typeof value !== 'boolean') throw new Error('浏览器遮挡状态无效');
+      occluded = value; attach(); return true;
+    },
     bounds(value) {
       if (!value) surface = null;
       else { const win = getWindow(), [width, height] = win.getContentSize(); const x = Math.max(0, Math.floor(Number(value.x))), y = Math.max(0, Math.floor(Number(value.y))); if (![x, y, value.width, value.height].every(Number.isFinite)) throw new Error('浏览器区域无效'); surface = { x: Math.min(x, width), y: Math.min(y, height), width: Math.max(0, Math.min(Math.floor(value.width), width - x)), height: Math.max(0, Math.min(Math.floor(value.height), height - y)) }; }
@@ -488,10 +537,10 @@ function createAppBrowser({ electron, getWindow, serverUrl, dataRoot, testAllowL
     async navigate(action, url) {
       const item = views.get(activeId); if (!item) throw new Error('请先打开应用');
       item.agentMode = false;
-      if (action === 'back' && item.contents.canGoBack()) item.contents.goBack();
-      else if (action === 'forward' && item.contents.canGoForward()) item.contents.goForward();
+      if (action === 'back' && history(item.contents).canGoBack()) history(item.contents).goBack();
+      else if (action === 'forward' && history(item.contents).canGoForward()) history(item.contents).goForward();
       else if (action === 'reload') item.contents.reload();
-      else if (action === 'url') { validateUrl(url); await item.contents.loadURL(url); }
+      else if (action === 'url') { validateUrl(url); await loadPage(item, url); }
       return state(item);
     },
     async authorize(appId) {
@@ -517,6 +566,6 @@ function registerAppBrowser({ ipcMain, controller, getWindow, serverUrl, chooseE
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== serverUrl) throw new Error('应用台只允许工作台主窗口调用');
   }
   ipcMain.on('app-browser-copy-request', (event, value) => controller.copyFromPage?.(event.sender, value));
-  for (const [name, fn] of Object.entries({ open: id => controller.open(id), 'open-url': data => controller.openUrl(data), 'close-tab': id => controller.closeBrowser(id), bounds: bounds => controller.bounds(bounds), navigate: data => controller.navigate(data.action, data.url), authorize: id => controller.authorize(id), clear: id => controller.clear(id), extensions: () => controller.listExtensions(), 'add-extension': async () => { const selected = await chooseExtension(); return selected ? controller.addExtension(selected) : null; }, 'remove-extension': extensionPath => controller.removeExtension(extensionPath), 'extension-store': () => openExtensionStore(), 'page-action': data => controller.pageAction(data) })) ipcMain.handle('app-browser-' + name, (event, argument) => { trusted(event); return fn(argument); });
+  for (const [name, fn] of Object.entries({ open: id => controller.open(id), 'open-url': data => controller.openUrl(data), 'close-tab': id => controller.closeBrowser(id), bounds: bounds => controller.bounds(bounds), occluded: value => controller.occlude(value), navigate: data => controller.navigate(data.action, data.url), authorize: id => controller.authorize(id), clear: id => controller.clear(id), extensions: () => controller.listExtensions(), 'add-extension': async () => { const selected = await chooseExtension(); return selected ? controller.addExtension(selected) : null; }, 'remove-extension': extensionPath => controller.removeExtension(extensionPath), 'extension-store': () => openExtensionStore(), 'page-action': data => controller.pageAction(data) })) ipcMain.handle('app-browser-' + name, (event, argument) => { trusted(event); return fn(argument); });
 }
 module.exports = { createAppBrowser, registerAppBrowser, snapshotScript, elementScript };

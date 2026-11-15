@@ -13,7 +13,7 @@ function clock(seconds) {
 
 function render(state = {}) {
   timers.forEach(item => { item.textContent = clock(state.elapsed); });
-  const label = state.phase === 'starting' ? '准备录制…' : state.phase === 'stopping' ? '正在保存…' : state.phase === 'save-error' ? '等待重试保存' : state.speaking ? '正在记录发言…' : '聆听中…';
+  const label = state.phase === 'paused' ? '会议已暂停' : state.phase === 'pausing' ? '正在暂停…' : state.phase === 'resuming' ? '正在继续…' : state.phase === 'starting' ? '准备录制…' : state.phase === 'stopping' ? '正在保存…' : state.phase === 'save-error' ? '等待重试保存' : state.speaking ? '正在记录发言…' : '聆听中…';
   statuses.forEach(item => { item.textContent = label; });
   transcript.textContent = state.transcript || '正在等待发言';
   transcript.classList.toggle('empty', !state.transcript);

@@ -1,16 +1,29 @@
 .memory-settings h2 { display: flex; align-items: center; gap: 8px; }
 .memory-settings .section-head > div { min-width: 0; flex: 1; }
 .memory-settings .section-head > button { flex-shrink: 0; white-space: nowrap; }
+.memory-settings > .section-block { margin-bottom: 18px; padding-bottom: 16px; }
+.memory-settings .section-head { margin-bottom: 10px; }
 .memory-hint { color: var(--muted); font-size: 12px; line-height: 1.7; }
-.memory-options { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; margin-top: 14px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.memory-options { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; margin-top: 8px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .memory-options .setting-toggle { min-width: 0; margin: 0; padding: 11px 2px; border-bottom: 1px solid var(--line); }
 .memory-options .setting-toggle:nth-last-child(-n+2) { border-bottom: 0; }
 .memory-options .setting-toggle > span { min-width: 0; }
 .memory-options .setting-toggle small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .memory-options .setting-toggle input { flex: 0 0 auto; }
-.memory-help { margin-top: 10px; color: var(--muted); font-size: 11px; }
+.memory-options .setting-toggle > span { display: block; }
+.memory-settings-panel { margin-top: 2px; border: 1px solid #e2e8e4; border-radius: 8px; background: #fbfcfb; }
+.memory-settings-panel > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; padding: 0 12px; color: #53635a; cursor: pointer; list-style: none; font-size: 12px; }
+.memory-settings-panel > summary::-webkit-details-marker { display: none; }
+.memory-settings-panel > summary::after { content: '⌄'; color: #7a8980; font-size: 14px; transition: transform .15s ease; }
+.memory-settings-panel[open] > summary::after { transform: rotate(180deg); }
+.memory-settings-title { display: inline-flex; align-items: center; gap: 7px; }
+.memory-settings-summary { margin-left: auto; color: #849088; font-size: 11px; }
+.memory-settings-content { padding: 0 12px 10px; }
+.memory-settings-content .memory-options { margin: 0; }
+.memory-settings-content .memory-help { margin-top: 9px; }
+.memory-help { margin-top: 8px; color: var(--muted); font-size: 11px; }
 .memory-help summary { width: fit-content; cursor: pointer; }
-.memory-help p { max-width: 760px; line-height: 1.7; }
+.memory-help p { max-width: 760px; line-height: 1.5; }
 .memory-stats { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 14px; color: var(--muted); font-size: 11px; }
 .memory-stats b { color: var(--ink); font-size: 16px; margin-right: 4px; }
 .memory-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }

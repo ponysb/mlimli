@@ -12,6 +12,7 @@ import { DictationWorkerCache } from './worker-cache.mjs';
 import { installOfficialPackage } from './offline-install.mjs';
 import { sourcePolicy } from './sources.mjs';
 import { STT_CATALOG } from './catalog.mjs';
+import { downloadFile } from './download.mjs';
 import { MODELS, PREVIEW, VAD, SPEAKER, modelById, modelSupport, recommendModel } from './models.mjs';
 
 const home = path.join(DATA_ROOT, 'local-speech');
@@ -136,39 +137,24 @@ function command(exe, args, timeout = 30 * 60 * 1000) {
   });
 }
 async function download(asset, destination) {
-  install.currentFile = asset.name || path.basename(destination); install.currentSource = ''; install.fileDownloadedBytes = 0; install.fileTotalBytes = Number(asset.size || 0); install.speedBps = 0; install.etaSeconds = null;
-  if (fs.existsSync(destination) && (!asset.size || fs.statSync(destination).size === asset.size)) {
-    let verified = true;
-    if (asset.digest?.startsWith('sha256:')) {
-      const savedHash = crypto.createHash('sha256');
-      for await (const chunk of fs.createReadStream(destination)) savedHash.update(chunk);
-      verified = savedHash.digest('hex') === asset.digest.slice(7);
-    }
-    if (verified) {
-      const existing = fs.statSync(destination).size; install.fileDownloadedBytes = existing; install.downloadedBytes += existing; install.totalBytes = Math.max(install.totalBytes, install.downloadedBytes); install.progress = install.totalBytes ? Math.round(install.downloadedBytes / install.totalBytes * 100) : 100; return;
-    }
-  }
-  const sources = Array.isArray(asset.sources) ? asset.sources : [{ id: 'unknown', name: '下载源', url: asset.browser_download_url }];
-  let response, lastError; const failures = [];
-  for (const candidate of sources) {
-    install.currentSource = candidate.name || candidate.url;
-    try {
-      const attempt = await fetch(candidate.url, { signal: AbortSignal.timeout(60 * 60 * 1000), redirect: 'follow' });
-      if (!attempt.ok) { await attempt.body?.cancel(); throw new Error(`HTTP ${attempt.status}`); }
-      response = attempt; break;
-    } catch (error) { lastError = error; failures.push(`${candidate.name || candidate.url}: ${error?.cause?.code || error?.message || '连接失败'}`); }
-  }
-  if (!response) throw new Error(`所有下载源均失败：${failures.join('；') || lastError?.message || '连接失败'}；可检查网络、代理或防火墙后重试`);
-  if (!install.fileTotalBytes) install.fileTotalBytes = Number(response.headers.get('content-length') || 0);
-  const temporary = destination + '.partial', file = fs.openSync(temporary, 'w'), hash = crypto.createHash('sha256'); let size = 0;
-  const started = Date.now(), completedBytes = install.downloadedBytes;
-  try { for await (const chunk of response.body) { fs.writeSync(file, chunk); hash.update(chunk); size += chunk.length; install.fileDownloadedBytes = size; install.downloadedBytes = completedBytes + size; const elapsed = (Date.now() - started) / 1000; install.speedBps = elapsed > 0 ? Math.round(size / elapsed) : 0; install.etaSeconds = install.speedBps && install.fileTotalBytes > size ? Math.ceil((install.fileTotalBytes - size) / install.speedBps) : null; install.progress = install.fileTotalBytes ? Math.min(100, Math.round(size / install.fileTotalBytes * 100)) : 0; } }
-  finally { fs.closeSync(file); }
-  install.fileDownloadedBytes = size; install.downloadedBytes = completedBytes + size; install.speedBps = Date.now() > started ? Math.round(size / ((Date.now() - started) / 1000)) : 0; install.etaSeconds = install.speedBps && install.fileTotalBytes > size ? Math.ceil((install.fileTotalBytes - size) / install.speedBps) : null; install.progress = 100;
-  if (asset.size && size !== asset.size) throw new Error(`下载不完整：${size} / ${asset.size} 字节，请重试`);
-  if (asset.digest?.startsWith('sha256:') && asset.digest.slice(7) !== hash.digest('hex')) throw new Error(`SHA256 校验失败：${asset.name || path.basename(destination)}，请切换源后重试`);
-  fs.renameSync(temporary, destination);
+  const completedBytes = install.downloadedBytes, started = Date.now();
+  Object.assign(install, { currentFile: asset.name || path.basename(destination), currentSource: '', fileDownloadedBytes: 0, fileTotalBytes: Number(asset.size || 0), speedBps: 0, etaSeconds: null });
+  try {
+    await downloadFile(asset, destination, {
+      onState: value => { install.currentSource = value.currentSource || ''; install.networkState = value.networkState; if (value.networkState === 'retrying') install.stage = '网络中断，正在切换备用源续传'; },
+      onProgress: (done, total) => {
+        install.stage = '下载 ' + install.currentFile;
+        install.fileDownloadedBytes = done; install.fileTotalBytes = total;
+        install.downloadedBytes = completedBytes + done;
+        install.totalBytes = Math.max(install.totalBytes, install.downloadedBytes);
+        install.speedBps = Math.round(done / Math.max(1, (Date.now() - started) / 1000));
+        install.etaSeconds = install.speedBps && total > done ? Math.ceil((total - done) / install.speedBps) : null;
+        install.progress = total ? Math.min(100, Math.round(done / total * 100)) : 0;
+      }
+    });
+  } catch (error) { install.downloadedBytes = completedBytes; throw error; }
 }
+
 function extractZip(archive, destination) {
   for (const entry of readZip(fs.readFileSync(archive))) {
     const target = path.resolve(destination, entry.name);

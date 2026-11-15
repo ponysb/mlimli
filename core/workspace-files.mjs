@@ -91,9 +91,9 @@ export function listDirectory(relativePath = '') {
   return { path: relative, entries };
 }
 
-export function readWorkspaceFile(relativePath) {
+export function readWorkspaceFile(relativePath, options = {}) {
   const remote = activeRemoteWorkspace();
-  if (remote) return readSshWorkspaceFile(remote.connectionId, relativePath);
+  if (remote) return readSshWorkspaceFile(remote.connectionId, relativePath, options);
   const { relative, abs, stat } = requireItem(relativePath, 'file');
   const handle = fs.openSync(abs, 'r');
   const sample = Buffer.alloc(Math.min(stat.size, 8192));
@@ -130,9 +130,9 @@ export function rawWorkspaceFile(relativePath) {
   return { ...item, ...fileKind(item.abs, sample) };
 }
 
-export function writeWorkspaceFile(relativePath, content) {
+export function writeWorkspaceFile(relativePath, content, options = {}) {
   const remote = activeRemoteWorkspace();
-  if (remote) return writeSshWorkspaceFile(remote.connectionId, relativePath, content);
+  if (remote) return writeSshWorkspaceFile(remote.connectionId, relativePath, content, options);
   const { relative, abs } = absolute(relativePath, { write: true });
   if (!relative) throw new Error('不能写入工作目录根路径');
   if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) throw new Error('目标是文件夹');

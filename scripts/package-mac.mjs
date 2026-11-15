@@ -51,7 +51,7 @@ async function main() {
   const working = fs.mkdtempSync(path.join(cache, 'build-'));
   const { build: buildWeb } = await import('vite');
   await buildWeb({ configFile: path.join(ROOT, 'vite.config.js'), root: path.join(ROOT, 'react') });
-  const stage = stageWindowsClient({ output: path.join(working, 'desktop') });
+  const stage = stageWindowsClient({ output: path.join(working, 'desktop'), nativePlatform: 'darwin', nativeArch: arch });
   await bundleCompatibility(stage);
   verifyRuntimeDependencies(stage.runtimeDirectory);
   await buildTui({ platform: 'darwin', arch, output: path.join(stage.runtimeDirectory, 'cli', 'bin') });

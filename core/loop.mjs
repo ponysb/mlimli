@@ -8,9 +8,10 @@ import { Session } from './session.mjs';
 import { getTool, getTools, executeTool, getHooks, getSkills, expandSlash, executeSlashCommand, invokeTool, pluginsInfo } from './plugins.mjs';
 import { expandComposerReferences, selectedMcpReferences } from './composer-references.mjs';
 import { buildSystemPrompt } from './prompts.mjs';
+import { contextOverflow } from './context-budget.mjs';
 import { ProgressUpdates } from './progress-updates.mjs';
 import { authorize } from './permissions.mjs';
-import { maybeCompact } from './compact.mjs';
+import { prepareModelContext } from './compact.mjs';
 import { discoverArtifacts, summarizeChanges, workspaceSnapshot } from './task-summary.mjs';
 import { primaryTaskArtifact } from './task-artifacts.mjs';
 import crypto from 'node:crypto';
@@ -73,6 +74,7 @@ function summaryTitle(reason) {
   if (reason === 'budget_exceeded') return '时间预算耗尽，任务未完成';
   if (reason === 'model_output_incomplete') return '模型响应不完整，任务未完成';
   if (reason === 'context_blocked') return '上下文恢复受阻，任务未完成';
+  if (reason === 'stalled') return '重复失败，任务已暂停';
   return '任务已结束';
 }
 
@@ -202,6 +204,7 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
   const { maxDurationMs: durationLimit, maxSteps: stepLimit } = runLimits(context, cfg);
   const control = new RunControl({ config: cfg, maxSteps: stepLimit, maxDurationMs: durationLimit, startedAt: turnStartedAt });
   let wrapUpNotified = false, incompleteResponses = 0, responseWarning = '';
+  let effectiveContextWindow = contextWindow, contextRecoveries = 0, forceContextCompaction = false;
   const remainingDuration = durationLimit === null ? null : durationLimit - (recovery?.activeDurationMs || 0);
   if (remainingDuration !== null && remainingDuration <= 0) { expired = true; ac.abort(); }
   const cancelDeadline = runDeadline(() => { expired = true; ac.abort(); }, remainingDuration === null ? null : Math.max(1, remainingDuration));
@@ -285,13 +288,7 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
       agentManager.consume(session);
 
       injectAdjustments();
-      const compact = await maybeCompact(session, {
-        contextWindow: contextWindow,
-        compactAtPercent: cfg.agent?.compactAtPercent ?? 75,
-      }, { signal });
-      if (compact.stale) continue;
       const tools = getTools(session);
-      const messages = session.messages({ contextWindow: contextWindow });
       const runState = control.state(step, { force: !!responseWarning });
       if (runState?.wrapUp && !wrapUpNotified) {
         wrapUpNotified = true;
@@ -307,8 +304,14 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
       // changing system suffix breaks prefix caching before any conversation tokens.
       // This transient message is never persisted as a user instruction or history.
       const runtimeContext = [runStatePrompt(runState), recovery ? recoveryPrompt(recovery, context?.executionRoot || '.') : '', progressUpdates.prompt()].filter(Boolean).join('\n\n');
+      const preparedContext = await prepareModelContext(session, {
+        contextWindow: effectiveContextWindow, compactAtPercent: cfg.agent?.compactAtPercent ?? 75,
+      }, { signal, force: forceContextCompaction, system, runtimeContext, tools, sessionId });
+      if (preparedContext.stale) continue;
+      forceContextCompaction = false;
+      const { messages, budget: requestContext } = preparedContext;
       // Notify the UI with the exact message window selected for the next model request.
-      emit('context_update', { sessionId, turnId, step, context: { ...session.contextStats(contextWindow), nextTurn: true } });
+      emit('context_update', { sessionId, turnId, step, context: { ...session.contextStats(contextWindow), request: { inputTokens: requestContext.inputTokens, outputTokens: requestContext.outputTokens, safetyTokens: requestContext.safetyTokens, contextWindow: requestContext.contextWindow }, nextTurn: true } });
 
       const stepStartedAt = Date.now();
       stepCount += 1;
@@ -332,24 +335,42 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
         modelRequest.adjustmentRequested = true;
         modelController.abort();
       }
-      let adjusted = false;
+      let adjusted = false, contextRetry = false;
       try {
         for await (const e of chat({ messages, system, runtimeContext, tools, signal: modelController.signal, sessionId, step })) {
           events.push(e);
           if (e.type === 'text_delta') { text += e.text; activeStep.text = text; emit('text_delta', { sessionId, turnId, step, text: e.text }); }
           else if (e.type === 'thinking_delta') { thinking += e.text; activeStep.thinking = thinking; emit('thinking_delta', { sessionId, turnId, step, text: e.text }); }
           else if (e.type === 'retry') emit('model_retry', { sessionId, turnId, step, attempt: e.attempt, maxAttempts: e.maxAttempts, delayMs: e.delayMs, message: e.message, details: e.details });
-          else if (e.type === 'error') { const error = new Error(e.message); error.details = e.details; throw error; }
+          else if (e.type === 'error') { const error = new Error(e.message); error.details = e.details; error.code = e.code; throw error; }
           // Providers may emit cumulative usage more than once for this response.
           else if (e.type === 'usage') modelUsage = e.usage;
           if (modelController.signal.aborted) break;
         }
       } catch (error) {
         adjusted = modelRequest.adjustmentRequested && !signal.aborted;
-        if (!adjusted) throw error;
+        if (!adjusted && !signal.aborted && (error.code === 'CONTEXT_LENGTH_EXCEEDED' || contextOverflow(error))) {
+          // Only retry a rejected model request; never replay tool effects or partial responses.
+          if (text || thinking || events.some(event => event.type === 'tool_start') || contextRecoveries >= 2) {
+            error.code = 'CONTEXT_COMPACTION_FAILED';
+            throw error;
+          }
+          const reported = error.details?.contextBudget || contextOverflow(error) || {};
+          const ratio = reported.requestedTokens ? Math.min(0.8, reported.contextWindow / reported.requestedTokens * 0.8) : 0.7;
+          effectiveContextWindow = Math.floor(Math.min(effectiveContextWindow, reported.contextWindow || effectiveContextWindow) * ratio);
+          contextRecoveries++;
+          forceContextCompaction = true;
+          contextRetry = true;
+          emit('status', { sessionId, text: '模型报告上下文超限，正在缩小预算并压缩历史后恢复' });
+        } else if (!adjusted) throw error;
       } finally {
         signal.removeEventListener('abort', abortModel);
         if (activeModelRequests.get(sessionId) === modelRequest) activeModelRequests.delete(sessionId);
+      }
+      if (contextRetry) {
+        session.append({ type: 'step_end', turnId, step, status: 'context_overflow', startedAt: stepStartedAt, finishedAt: Date.now() });
+        activeStep = null; activeSteps.delete(sessionId);
+        continue;
       }
       adjusted ||= modelRequest.adjustmentRequested && !signal.aborted;
       if (modelUsage) control.usage(usageNumbers(modelUsage, {}, ''));
@@ -559,6 +580,19 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
           image: result.image, video: result.video, media, ui: result.ui, errorDetails: result.errorDetails, canRetryWithoutSandbox: result.canRetryWithoutSandbox === true, sandbox: result.sandbox,
           finishedAt, durationMs: finishedAt - toolStartedAt,
         });
+        if (notice?.pause) {
+          // Close every sibling call without executing it, preserving protocol
+          // pairing and ensuring a stalled batch cannot perform more side effects.
+          for (const skipped of toolCalls.slice(callIndex + 1)) {
+            const content = '[因连续重复失败暂停，工具未执行]';
+            session.append({ type: 'message', role: 'tool', toolCallId: skipped.id, content, status: 'skipped', turnId, step });
+            session.append({ type: 'tool_end', turnId, step, callId: skipped.id, name: skipped.name, content, status: 'skipped', finishedAt, durationMs: 0 });
+            emit('tool_result', { sessionId, turnId, step, callId: skipped.id, name: skipped.name, content, status: 'skipped', finishedAt, durationMs: 0 });
+          }
+          lastAssistantText = notice.text;
+          finish('stalled');
+          return;
+        }
       }
       session.append({
         type: 'step_end', turnId, step, text, thinking,

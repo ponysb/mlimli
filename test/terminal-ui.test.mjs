@@ -77,8 +77,8 @@ test('SSH desktop keeps the terminal header and defaults to terminal with a pers
   const desktop = fs.readFileSync(path.join(root, 'react/src/SshDesktop.jsx'), 'utf8');
   assert.match(component, /\[desktopMode, setDesktopMode\] = useState\(false\)/);
   assert.match(component, /ssh-view-switch/);
-  assert.match(component, /hidden=\{desktopMode && connected\}/);
-  assert.match(component, /hidden=\{!desktopMode\}/);
+  assert.match(component, /hidden=\{tunnelsOpen \|\| \(desktopMode && connected\)\}/);
+  assert.match(component, /hidden=\{!desktopMode \|\| tunnelsOpen\}/);
   assert.doesNotMatch(component, /mac-mode-picker|terminal-mode/);
   assert.match(desktop, /sd-menubar/);
   assert.match(desktop, /sd-dock/);

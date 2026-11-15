@@ -1,3 +1,4 @@
+import { startSshTunnel, stopSshTunnel, listSshTunnels, stopAllSshTunnels } from './core/ssh-tunnel-service.mjs';
 import { terminalAgentBinding, assertTerminalAgentTarget, terminalAgentContext, terminalAgentInstruction } from './core/terminal-agent.mjs';
 import { compileTypesetting } from './core/typesetting-preview.mjs';
 import { recommendTerminalCommands } from './core/terminal-assistant.mjs';
@@ -15,7 +16,7 @@ import { redactGitRemoteUrl } from './core/git-remote.mjs';
 import { spawn } from 'node:child_process';
 import { spawnPty } from './core/pty-runtime.mjs';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, getConfig, applyProviderPatch, saveConfigFile, publicSettings, listRemoteModels, testProvider, refreshManagedCatalog } from './core/llm.mjs';
+import { loadConfig, getConfig, applyProviderPatch, saveConfigFile, publicSettings, listRemoteModels, testProvider, refreshManagedCatalog, providerSecret } from './core/llm.mjs';
 import { configuredMcp, publicMcpSettings, updateMcpSettings } from './core/mcp-settings.mjs';
 import { beginOAuth, oauthStatus, cancelOAuth, oauthBrowserJob } from './core/mcp-oauth.mjs';
 import { closeMcp, testMcpServer, mcpServers } from './core/mcp.mjs';
@@ -28,7 +29,7 @@ import { cloneGitWorkspace, listWorkspaceRepositories } from './core/git-clone.m
 import { listWorkspaces, addWorkspace, addSshWorkspace, getActiveWorkspace, setActiveWorkspace, removeWorkspace, ensureWorkspace, workspacesForSshConnection } from './core/workspaces.mjs';
 import { confirmSshHostKey, deleteSshConnection, getSshConnection, listSshConnections, saveSshConnection } from './core/ssh-connection-store.mjs';
 import { closeSshConnection, connectSsh, getSshSessionClient, inspectSshHost, listActiveSshConnections, onSshTerminalEvent, resizeSshTerminal, shutdownSshRuntime, startSshTerminal, stopSshTerminal, writeSshTerminal } from './core/ssh-runtime.mjs';
-import { browseSshWorkspacePath, mutateSshHostFile, listSshHostDirectory, listSshWorkspaceDirectory, listSshWorkspaceReferences, readSshGitInfo, readSshHostFileBytes, readSshHostTextFile, readSshServerMetrics, readSshWorkspaceFile, runSshGitAction, setSshWorkspaceRoot, validateSshWorkspacePath, updateSshGitRemote, writeSshHostTextFile, writeSshWorkspaceFile } from './core/ssh-workspace-provider.mjs';
+import { browseSshWorkspacePath, uploadSshHostFile, mutateSshHostFile, listSshHostDirectory, listSshWorkspaceDirectory, listSshWorkspaceReferences, readSshGitInfo, readSshHostFileBytes, readSshHostTextFile, readSshServerMetrics, readSshWorkspaceFile, runSshGitAction, setSshWorkspaceRoot, validateSshWorkspacePath, updateSshGitRemote, writeSshHostTextFile, writeSshWorkspaceFile } from './core/ssh-workspace-provider.mjs';
 import { isLocalApiRequest } from './core/local-api-security.mjs';
 import { readWorkspaceGitInfo, runWorkspaceGitAction, updateWorkspaceGitRemote } from './core/git-workspace-provider.mjs';
 import { listWorkspaceReferences } from './core/workspace-reference-files.mjs';
@@ -92,6 +93,7 @@ function shutdown() {
   const sandboxCleanup = shutdownRuntime();
   for (const id of terminalRuns.keys()) stopTerminalRun(id);
   for (const id of interactiveTerminals.keys()) stopInteractiveTerminal(id);
+  stopAllSshTunnels();
   shutdownSshRuntime();
   for (const response of sseClients) response.end();
   server.close(() => Promise.resolve(sandboxCleanup).finally(() => process.exit(0)));
@@ -393,6 +395,18 @@ async function route(req, res, url) {
   }
   if (clientWorkspace && !isWorkspaceRoot(String(clientWorkspace))) return json(res, 409, { error: '工作目录已被其他客户端切换，请重新连接当前项目', code: 'WORKSPACE_CHANGED' });
 
+  if (pathname === '/api/ssh/tunnels' && ['GET','POST'].includes(req.method)) {
+    if(!requireLocalApi(req,res,'SSH 隧道'))return;
+    try {
+      if(req.method==='GET')return json(res,200,{tunnels:listSshTunnels()});
+      const body=await readBody(req,16384);
+      return json(res,200,{tunnel:await startSshTunnel(getSshSessionClient(body.connectionId),body)});
+    } catch(error){return json(res,400,{error:error.message});}
+  }
+  if((match=m(/^\/api\/ssh\/tunnels\/([\w-]+)$/)) && ['POST','DELETE'].includes(req.method)) {
+    if(!requireLocalApi(req,res,'SSH 隧道'))return;
+    try{return json(res,200,{tunnel:stopSshTunnel(match[1],req.method==='DELETE')});}catch(error){return json(res,400,{error:error.message});}
+  }
   if (pathname === '/api/ssh/connections' && ['GET', 'POST'].includes(req.method)) {
     if (!requireLocalApi(req, res)) return;
     if (req.method === 'GET') return json(res, 200, { connections: listSshConnections(), active: listActiveSshConnections() });
@@ -402,7 +416,7 @@ async function route(req, res, url) {
   }
   if ((match = m(/^\/api\/ssh\/connections\/([\w-]+)\/probe$/)) && req.method === 'POST') {
     if (!requireLocalApi(req, res)) return;
-    try { return json(res, 200, await inspectSshHost(match[1])); }
+    try { return json(res, 200, await inspectSshHost(match[1], await readBody(req,16384))); }
     catch (error) { return json(res, 502, { error: error.message }); }
   }
   if ((match = m(/^\/api\/ssh\/connections\/([\w-]+)\/confirm-host-key$/)) && req.method === 'POST') {
@@ -411,7 +425,7 @@ async function route(req, res, url) {
       const body = await readBody(req);
       const current = getSshConnection(match[1]);
       if (current?.hostKeyFingerprint && current.hostKeyFingerprint !== body.fingerprint) return json(res, 409, { error: '已固定的主机指纹不能被覆盖；请先独立核验服务器身份', code: 'SSH_HOST_KEY_CHANGED' });
-      const observed = await inspectSshHost(match[1]);
+      const observed = await inspectSshHost(match[1], body);
       const connection = confirmSshHostKey(match[1], body.fingerprint, observed.fingerprint);
       return json(res, 200, { connection });
     } catch (error) { return json(res, 409, { error: error.message, code: 'SSH_HOST_KEY_MISMATCH' }); }
@@ -465,6 +479,19 @@ async function route(req, res, url) {
     try { return json(res, 200, await manageSshDesktopSystem(match[1], await readBody(req, 16384))); }
     catch (error) { return json(res, 400, { error: error.message, code: 'SSH_DESKTOP_SYSTEM_FAILED' }); }
   }
+  if ((match = m(/^\/api\/ssh\/connections\/([\w-]+)\/desktop\/upload$/)) && req.method === 'POST') {
+    if (!requireLocalApi(req, res, 'SSH 文件上传')) return;
+    if (!listActiveSshConnections().some(item => item.id === match[1])) return json(res, 409, { error: '请先连接 SSH 主机', code: 'SSH_NOT_CONNECTED' });
+    // A File body supplies Content-Length. Explicit size also allows transport without that header.
+    const sizeText = req.headers['x-upload-size'];
+    const size = typeof sizeText === 'string' && /^\d+$/.test(sizeText) ? Number(sizeText) : NaN;
+    try {
+      if (req.headers['content-length'] !== undefined && Number(req.headers['content-length']) !== size) throw new Error('上传文件大小不匹配');
+      req.setTimeout(60000, () => req.destroy(new Error('上传超时，请重试')));
+      return json(res, 200, await uploadSshHostFile(match[1], url.searchParams.get('path'), req, size));
+    } catch (error) { if (!res.destroyed) return json(res, 400, { error: error.message, code: 'SSH_UPLOAD_FAILED' }); }
+    return;
+  }
   if ((match = m(/^\/api\/ssh\/connections\/([\w-]+)\/desktop\/operation$/)) && req.method === 'POST') {
     if (!requireLocalApi(req, res, 'SSH 桌面文件操作')) return;
     if (!listActiveSshConnections().some(item => item.id === match[1])) return json(res, 409, { error: '请先连接 SSH 主机', code: 'SSH_NOT_CONNECTED' });
@@ -481,9 +508,9 @@ async function route(req, res, url) {
     if (!requireLocalApi(req, res, 'SSH 虚拟桌面文本编辑')) return;
     if (!listActiveSshConnections().some(item => item.id === match[1])) return json(res, 409, { error: '请先连接 SSH 主机', code: 'SSH_NOT_CONNECTED' });
     try {
-      if (req.method === 'GET') return json(res, 200, await readSshHostTextFile(match[1], url.searchParams.get('path') || ''));
+      if (req.method === 'GET') return json(res, 200, await readSshHostTextFile(match[1], url.searchParams.get('path') || '', { encoding: url.searchParams.get('encoding') }));
       const body = await readBody(req);
-      return json(res, 200, { file: await writeSshHostTextFile(match[1], body.path, body.content) });
+      return json(res, 200, { file: await writeSshHostTextFile(match[1], body.path, body.content, body) });
     } catch (error) { return json(res, 400, { error: error.message, code: 'SSH_DESKTOP_FILE_FAILED' }); }
   }
   if ((match = m(/^\/api\/ssh\/connections\/([\w-]+)\/desktop\/download$/)) && req.method === 'GET') {
@@ -939,7 +966,7 @@ async function route(req, res, url) {
   }
   if (pathname === '/api/file' && req.method === 'GET') {
     if (getActiveWorkspace()?.kind === 'ssh' && !requireLocalApi(req, res, 'SSH 工作区')) return;
-    return json(res, 200, await readWorkspaceFile(url.searchParams.get('path') || ''));
+    return json(res, 200, await readWorkspaceFile(url.searchParams.get('path') || '', { encoding: url.searchParams.get('encoding') }));
   }
   if (pathname === '/api/file/meta' && req.method === 'GET') {
     if (getActiveWorkspace()?.kind === 'ssh') return json(res, 409, { error: 'SSH 工作区暂不支持本地文件元数据读取', code: 'SSH_LOCAL_FILE_UNSUPPORTED' });
@@ -1009,7 +1036,7 @@ async function route(req, res, url) {
   }
   if (pathname === '/api/file/write' && req.method === 'POST') {
     if (getActiveWorkspace()?.kind === 'ssh' && !requireLocalApi(req, res, 'SSH 工作区')) return;
-    const body = await readBody(req); return json(res, 200, { file: await writeWorkspaceFile(body.path, body.content) });
+    const body = await readBody(req); return json(res, 200, { file: await writeWorkspaceFile(body.path, body.content, body) });
   }
   if (pathname === '/api/file/create' && req.method === 'POST') {
     if (getActiveWorkspace()?.kind === 'ssh' && !requireLocalApi(req, res, 'SSH 工作区')) return;
@@ -1075,6 +1102,12 @@ async function route(req, res, url) {
   }
   if (pathname === '/api/settings' && req.method === 'GET') {
     return json(res, 200, publicSettings());
+  }
+  if (pathname === '/api/settings/provider-key' && req.method === 'GET') {
+    try {
+      const providerId = url.searchParams.get('providerId') || '';
+      return json(res, 200, providerSecret(providerId));
+    } catch (error) { return json(res, error.status || 400, { error: error.message }); }
   }
   if (pathname === '/api/ui/preferences' && req.method === 'POST') {
     const body = await readBody(req);
@@ -1636,7 +1669,8 @@ async function route(req, res, url) {
   return null; // 未匹配 API
 }
 
-const server = http.createServer(async (req, res) => {
+// Allow large binary uploads on slower links; upload inactivity is bounded separately.
+const server = http.createServer({ requestTimeout: 30 * 60 * 1000 }, async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host ?? HOST}`);
   try {
     if (url.pathname.startsWith('/api/')) {
