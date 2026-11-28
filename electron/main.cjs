@@ -195,7 +195,10 @@ if (ownsInstance) app.whenReady().then(async () => {
   });
   appBrowser.start();
   server?.on('error', error => { if (!quitting) { dialog.showErrorBox('本地服务出错', error.message); app.quit(); } });
-  server?.on('exit', () => { if (!quitting) { dialog.showErrorBox('本地服务已停止', `请重新打开应用。启动日志：${runtime.logFile}`); app.quit(); } });
+  server?.on('exit', (code, signal) => {
+    fs.appendFileSync(runtime.logFile, `[runtime] ${new Date().toISOString()} exited: code=${code} signal=${signal} quitting=${quitting}\n`);
+    if (!quitting) { dialog.showErrorBox('本地服务已停止', `请重新打开应用。启动日志：${runtime.logFile}`); app.quit(); }
+  });
   const desktopUpdater = registerDesktopUpdater({ app, ipcMain, getWindow: () => mainWindow, development: developmentMode,
     baseUrl: configuredUpdateServer({ runtimeRoot, dataRoot }),
     beforeInstall: async () => {

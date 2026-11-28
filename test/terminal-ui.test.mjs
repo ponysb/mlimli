@@ -63,8 +63,9 @@ test('terminal workspace uses xterm panes, supports split view, and closes back 
   assert.match(component, /\.map\(\(pane, index\)/);
   assert.match(component, /const layoutFallback = \{/);
   assert.match(component, /style=\{layoutFallback\.paneHead\}/);
-  assert.match(main, /terminalReturnView\.current = \{ view, activeWorkspaceTab \}/);
-  assert.match(main, /setView\(destination\.view === 'terminal'/);
+  assert.match(main, /terminalReturnView\.current = \{ view, activeWorkspaceTab: id \}/);
+  assert.match(main, /setActiveWorkspaceTab\(target\?\.id \|\| 'conversation'\)/);
+  assert.match(main, /setView\(target\?\.view \|\| \(current \? 'task' : 'workbench'\)\)/);
   assert.doesNotMatch(main, /function closeTerminal\(\)[\s\S]{0,300}setView\("file"\)/);
   assert.match(css, /\.terminal-panes\.is-split\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit/);
   assert.match(css, /grid-auto-rows:\s*minmax\(240px, 1fr\)/);

@@ -15,6 +15,8 @@ import { isVerificationCommand, sourceEvidence } from './task-quality.mjs';
 import { readAttachedDocument } from './attachment-content.mjs';
 import { outputTools } from './tool-output.mjs';
 import { execSshCommand, findSshWorkspaceFiles, readSshWorkspaceFile, searchSshWorkspaceFiles, writeSshWorkspaceFile } from './ssh-workspace-provider.mjs';
+import { listCredentials, readCredential, readCredentialVariables } from './credential-vault.mjs';
+import { credentialScriptPath, getCredentialScript, listCredentialScripts, markCredentialScript, saveCredentialScript } from './credential-scripts.mjs';
 
 const IS_WIN = process.platform === 'win32';
 
@@ -37,6 +39,53 @@ function decodeOutput(buf) {
     try { return new TextDecoder('gbk').decode(buf); } catch { return utf8; }
   }
   return utf8;
+}
+
+function redactCredentialOutput(value, secrets) {
+  let text = String(value ?? '');
+  for (const secret of secrets) {
+    const plain = String(secret ?? '');
+    if (!plain) continue;
+    text = text.split(plain).join('[凭据已隐藏]');
+    const json = JSON.stringify(plain);
+    if (json && json !== plain) text = text.split(json).join('[凭据已隐藏]');
+  }
+  return text;
+}
+
+function validateCredentialCommand(command) {
+  if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > 100000) throw new Error('命令无效');
+  if (/\.env(?:\b|[\\/])|\bdotenv\b|\bgen-capy(?:\d+)?\.m?js\b/i.test(command)) throw new Error('凭据命令禁止读取 .env、dotenv 或旧版 gen-capy 脚本，请改用变量注入后的新脚本');
+  for (const re of DENY_PATTERNS) if (re.test(command)) throw new Error('命令被安全策略拒绝（匹配毁灭性命令模式）');
+}
+
+async function runCredentialCommand({ command, timeout, env, secrets }, ctx) {
+  const child = await spawnSandboxedCommand(command, { signal: ctx.signal, env });
+  ctx.emit?.('sandbox_execution', { name: 'run_with_credentials', ...child.sandbox });
+  try {
+    return await new Promise(resolve => {
+      const stdout = [], stderr = [];
+      let settled = false, timedOut = false, outSize = 0, errSize = 0;
+      const finish = (code, signal) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const output = Buffer.concat(stdout).toString('utf8');
+        const error = Buffer.concat(stderr).toString('utf8');
+        let content = timedOut ? `[超时 ${timeout}ms，已终止]` : ctx.signal?.aborted ? '[任务已停止]' : `exit=${code}`;
+        if (output.trim()) content += `\n${output}`;
+        if (error.trim()) content += `\n[stderr]\n${error}`;
+        resolve({ content: redactCredentialOutput(content, secrets).trim() || '(无输出)', status: timedOut || ctx.signal?.aborted || code !== 0 ? 'error' : 'ok', sandbox: child.sandbox, exitCode: code, structuredContent: { exit_code: code, signal: signal || null, credentialsInjected: true } });
+      };
+      const timer = setTimeout(() => { timedOut = true; child.stopSandbox().catch(() => {}); }, timeout);
+      child.stdout.on('data', chunk => { if (outSize < 1024 * 1024) stdout.push(chunk.subarray(0, 1024 * 1024 - outSize)); outSize += chunk.length; });
+      child.stderr.on('data', chunk => { if (errSize < 1024 * 1024) stderr.push(chunk.subarray(0, 1024 * 1024 - errSize)); errSize += chunk.length; });
+      const abort = () => child.stopSandbox().catch(() => {});
+      ctx.signal?.addEventListener('abort', abort, { once: true });
+      child.once('error', error => { stderr.push(Buffer.from(error.message)); finish(1, null); });
+      child.once('close', (code, signal) => { ctx.signal?.removeEventListener('abort', abort); finish(code, signal); });
+    });
+  } finally { await child.cleanupSandbox(); }
 }
 
 // —— bash 硬 denylist（Windows/Unix 常见毁灭性命令）——
@@ -67,7 +116,7 @@ export function sandboxDenialHint(sandbox, output) {
   const text = String(output || '');
   if (PERMISSION_DENIAL.test(text)) {
     const git = /\.git[\\/]|index\.lock|\bgit\b/i.test(text) ? '.git 在沙箱中只读，git add/commit 等写操作请在宿主终端执行；' : '';
-    return `[沙箱提示] 命令在沙箱中被拒绝访问。沙箱只允许${sandbox.mode === 'read-only' ? '读取' : '读写'}当前工作区；${git}.git/.agents 只读，.env、私钥、config.json 等敏感文件不可见，工作区外的用户目录不可访问。若确需宿主权限，可点击“不使用沙箱重试”。`;
+    return `[沙箱提示] 命令在沙箱中被拒绝访问。沙箱只允许${sandbox.mode === 'read-only' ? '读取' : '读写'}当前工作区及会话授权额外目录；${git}.git/.agents 只读，.env、私钥、config.json 等敏感文件不可见，未授权的用户目录不可访问。若确需宿主权限，可点击“不使用沙箱重试”。`;
   }
   if (!sandbox.networkAccess && NETWORK_DENIAL.test(text)) return '[沙箱提示] 沙箱默认禁止命令联网。如需联网，请在 设置 → 权限配置 → 运行沙箱 中开启联网并添加域名白名单（如 registry.npmjs.org:443），或点击“不使用沙箱重试”。';
   if (sandbox.networkAccess && NETWORK_DENIAL.test(text)) return sandbox.backend === 'host-network'
@@ -79,6 +128,95 @@ export function sandboxDenialHint(sandbox, output) {
 export const coreTools = [
   ...outputTools,
   ...verificationTools,
+  {
+    name: 'list_credentials',
+    description: '列出用户在本机凭据托管中保存的网站账号或 AIGC 服务条目和字段说明。只返回元数据，不返回账号、密码、API Key 或其他字段值。字段已勾选“允许 AI 读取明文”时可以用 read_credential 读取值，未勾选时只能用 run_with_credentials 注入变量。',
+    parameters: { type: 'object', properties: {} },
+    permission: 'L0',
+    async run() { return { content: JSON.stringify(listCredentials()) }; },
+  },
+  {
+    name: 'read_credential',
+    description: '读取密码存储中已勾选“允许 AI 读取明文”的字段值。未勾选字段不能通过此工具读取，只能使用 run_with_credentials 作为变量注入脚本。除非用户明确允许明文，否则优先使用变量注入。',
+    parameters: { type: 'object', properties: { id: { type: 'string', description: 'list_credentials 返回的条目 ID' }, fields: { type: 'array', items: { type: 'string' }, description: '需要读取的已授权字段名，省略时读取全部已勾选字段' } }, required: ['id'] },
+    permission: 'L1',
+    async run({ id, fields }) { return { content: JSON.stringify(await readCredential(id, fields || [])) }; },
+  },
+  {
+    name: 'run_with_credentials',
+    description: '使用密码存储中的字段作为一次性本地环境变量执行脚本。先用 list_credentials 确认条目 ID 和字段名，再传 variables，例如 {"API_KEY":"api_key","BASE_URL":"base_url","MODEL_ID":"model_id"}。凭据值只进入子进程环境，不返回给模型、不写入文件、不进入日志；脚本必须从环境变量读取，不得读取 .env、dotenv 或旧版 APIKEY 路径。',
+    parameters: { type: 'object', properties: { credential_id: { type: 'string', description: 'list_credentials 返回的条目 ID' }, variables: { type: 'object', description: '环境变量名到凭据字段名的映射', additionalProperties: { type: 'string' } }, command: { type: 'string', description: '从环境变量读取凭据的脚本命令' }, timeout_ms: { type: 'number', description: '超时毫秒，可选' } }, required: ['credential_id', 'variables', 'command'] },
+    permission: 'L2',
+    async run({ credential_id, variables, command, timeout_ms }, ctx) {
+      validateCredentialCommand(command);
+      if (!variables || typeof variables !== 'object' || Array.isArray(variables) || !Object.keys(variables).length || Object.keys(variables).length > 30) throw new Error('variables 必须是环境变量名到凭据字段名的对象');
+      const pairs = Object.entries(variables);
+      if (pairs.some(([name, field]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || typeof field !== 'string' || !field.trim())) throw new Error('变量名或字段名无效');
+      const credential = await readCredentialVariables(credential_id, pairs.map(([, field]) => field));
+      const env = {}, secrets = [];
+      for (const [name, field] of pairs) { const value = credential.values[field]; env[name] = String(value ?? ''); if (env[name]) secrets.push(env[name]); }
+      const requested = timeout_ms ?? ctx.bashTimeoutMs ?? 60000;
+      if (!Number.isFinite(requested) || requested <= 0 || requested > 600000) throw new Error('命令超时必须在 1 到 600000 毫秒之间');
+      const result = await runCredentialCommand({ command, timeout: Math.min(requested, ctx.bashTimeoutMs ?? 600000), env, secrets }, ctx);
+      return { ...result, content: `${result.content}\n[凭据] 已注入 ${pairs.map(([name]) => name).join('、')}，值未返回` };
+    },
+  },
+  {
+    name: 'list_credential_scripts',
+    description: '列出已经保存并可复用的 AIGC 调用脚本。只返回脚本名称、用途、凭据条目和变量映射，不返回任何凭据值。优先复用匹配脚本，找不到时才重新读取 Skill 编写脚本。',
+    parameters: { type: 'object', properties: {} },
+    permission: 'L0',
+    async run() { return { content: JSON.stringify(listCredentialScripts()) }; },
+  },
+  {
+    name: 'save_credential_script',
+    description: '保存一次性生成并验证过的 AIGC 调用脚本。脚本必须从环境变量读取凭据，不能把真实 API Key、密码或 .env 内容写入脚本。保存后下次优先复用。',
+    parameters: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, description: { type: 'string' }, path: { type: 'string', description: '工作区内脚本文件路径' }, command: { type: 'string', description: '运行该脚本的命令' }, credential_id: { type: 'string' }, variables: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['name', 'command'] },
+    permission: 'L1',
+    async run({ id, name, description, path: scriptPath, command, credential_id, variables }) {
+      let secrets = [];
+      if (credential_id) {
+        const values = await readCredentialVariables(credential_id, Object.values(variables || {}));
+        secrets = Object.values(values.values || {});
+      }
+      return { content: JSON.stringify(saveCredentialScript({ id, name, description, path: scriptPath, command, credentialId: credential_id, variables }, { secrets })) };
+    },
+  },
+  {
+    name: 'run_credential_script',
+    description: '运行已经保存的 AIGC 调用脚本。脚本按保存的变量映射一次性注入凭据，凭据值只存在子进程环境中并自动脱敏。脚本不存在或失败时才重新读取 Skill 修复。',
+    parameters: { type: 'object', properties: { script_id: { type: 'string' }, credential_id: { type: 'string' }, variables: { type: 'object', additionalProperties: { type: 'string' } }, timeout_ms: { type: 'number' } }, required: ['script_id'] },
+    permission: 'L2',
+    async run({ script_id, credential_id, variables, timeout_ms }, ctx) {
+      const script = getCredentialScript(script_id);
+      const id = credential_id || script.credentialId;
+      if (!id) throw new Error('保存脚本还没有关联凭据条目');
+      const mapping = variables && Object.keys(variables).length ? variables : script.variables;
+      const pairs = Object.entries(mapping || {});
+      if (!pairs.length || pairs.some(([name, field]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || typeof field !== 'string' || !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(field))) throw new Error('变量映射无效');
+      validateCredentialCommand(script.command);
+      const credential = await readCredentialVariables(id, pairs.map(([, field]) => field));
+      const env = {}, secrets = [];
+      for (const [name, field] of pairs) { env[name] = String(credential.values[field] ?? ''); if (env[name]) secrets.push(env[name]); }
+      if (script.command.split(/\s+/).some(token => secrets.includes(token))) throw new Error('保存脚本命令中发现真实凭据，请重新保存');
+      const requested = timeout_ms ?? ctx.bashTimeoutMs ?? 60000;
+      if (!Number.isFinite(requested) || requested <= 0 || requested > 600000) throw new Error('命令超时必须在 1 到 600000 毫秒之间');
+      if (script.path) {
+        const absolute = credentialScriptPath(script);
+        if (!fs.existsSync(absolute)) throw new Error(`脚本文件不存在：${script.path}`);
+        const source = fs.readFileSync(absolute, 'utf8');
+        if (secrets.some(secret => secret && source.includes(secret))) throw new Error('脚本文件中发现真实凭据，请重新保存');
+      }
+      try {
+        const result = await runCredentialCommand({ command: script.command, timeout: Math.min(requested, ctx.bashTimeoutMs ?? 600000), env, secrets }, ctx);
+        markCredentialScript(script_id, result.status);
+        return { ...result, content: `${result.content}\n[凭据脚本] 已复用「${script.name}」，值未返回` };
+      } catch (error) {
+        markCredentialScript(script_id, 'error');
+        throw error;
+      }
+    },
+  },
   {
     name: 'list_memories',
     description: '查询全局用户偏好和当前项目的有效记忆目录；可以限定范围和搜索词。',
@@ -175,11 +313,11 @@ export const coreTools = [
   },
   {
     name: 'read_file',
-    description: '读取工作区内（或程序目录内）的文本文件。可指定起始行与行数。图片/PDF 等二进制不支持。',
+    description: '读取当前工作区、会话授权额外目录或程序目录内的文本文件。可指定起始行与行数。图片/PDF 等二进制不支持。',
     parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: '相对工作区的路径' },
+        path: { type: 'string', description: '相对当前工作区的路径，或授权额外目录内的绝对路径' },
         offset: { type: 'number', description: '起始行（1-based，可选）' },
         limit: { type: 'number', description: '读取行数（可选，默认全部，上限 2000 行）' },
       },
@@ -194,7 +332,7 @@ export const coreTools = [
         const start = Math.max(1, offset ?? 1);
         const end = Math.min(lines.length, start - 1 + (limit ?? 2000));
         const body = lines.slice(start - 1, end).map((line, index) => `${start + index}\t${line}`).join('\n');
-        return { content: `[${remote.remotePath}/${p}] 共 ${lines.length} 行，显示 ${start}-${end} 行\n${body}` };
+        return { content: `[${p.startsWith('/') ? p : `${remote.remotePath}/${p}`}] 共 ${lines.length} 行，显示 ${start}-${end} 行\n${body}` };
       }
       const abs = resolveReadable(p);
       const st = fs.statSync(abs);
@@ -287,6 +425,7 @@ export const coreTools = [
     permission: 'L2',
     async run({ command, timeout_ms, criteria = [] }, ctx) {
       if (!Array.isArray(criteria) || criteria.length > 30 || criteria.some(id => typeof id !== 'string' || !id.trim() || id.length > 80)) throw new Error('criteria 必须是最多 30 个实际检查的条件 id');
+      if (/\.env(?:\b|[\\/])|\bdotenv\b|\bgen-capy(?:\d+)?\.m?js\b/i.test(command)) throw new Error('禁止通过 bash 读取 .env、dotenv 或旧版 gen-capy 脚本。AIGC 服务请先 list_credentials，再使用 run_with_credentials 注入本地变量');
       for (const re of DENY_PATTERNS) {
         if (re.test(command)) throw new Error(`命令被安全策略拒绝（匹配毁灭性命令模式）`);
       }

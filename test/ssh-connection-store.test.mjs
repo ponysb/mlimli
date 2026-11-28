@@ -39,7 +39,7 @@ test('SSH connection storage validates inputs, redacts key details, and pins onl
   assert.equal(store.listSshConnections().some(item => item.id === connection.id), false);
 }));
 
-test('SSH connection storage file is user-private', () => runSerial(() => {
+test('SSH connection storage file has private POSIX permissions', { skip: process.platform === 'win32' }, () => runSerial(() => {
   const stat = fs.statSync(store.sshConnectionStorePath());
   assert.equal(stat.mode & 0o077, 0);
 }));

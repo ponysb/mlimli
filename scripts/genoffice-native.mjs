@@ -38,9 +38,20 @@ export function assertNativeTarget(file, platform = process.platform, arch = pro
   }
 }
 
+// ZIP archives and copies through Windows can drop POSIX executable bits.
+// Validate the binary before repairing permissions; a reusable package should
+// not require source code or a compiler merely because its mode was lost.
+export function prepareNativeExecutable(file, platform = process.platform, arch = process.arch) {
+  assertNativeTarget(file, platform, arch);
+  if (platform !== 'win32') {
+    const mode = fs.statSync(file).mode;
+    if (!(mode & 0o100)) fs.chmodSync(file, (mode & 0o7777) | 0o100);
+  }
+}
+
 export function probeSheetsNative(directory) {
   const executable = path.join(directory, 'sheets/native', process.platform === 'win32' ? 'xlsx-sidecar.exe' : 'xlsx-sidecar');
-  assertNativeTarget(executable);
+  prepareNativeExecutable(executable);
   const result = spawnSync(executable, [], {
     input: JSON.stringify({ version: 1, requestId: 'mli-runtime-probe', command: 'close', sessionId: '__mli_runtime_probe__' }) + '\n',
     encoding: 'utf8', timeout: 10000, windowsHide: true,

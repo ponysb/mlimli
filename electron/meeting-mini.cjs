@@ -1,7 +1,8 @@
 const path = require('node:path');
 
-const COMPACT = { width: 208, height: 48 };
-const EXPANDED = { width: 320, height: 300 };
+// Include a transparent gutter so CSS shadows fit inside the native window.
+const COMPACT = { width: 232, height: 72 };
+const EXPANDED = { width: 344, height: 324 };
 const ACTIVE_PHASES = new Set(['starting', 'recording', 'pausing', 'paused', 'resuming', 'stopping', 'save-error']);
 
 function trustedMain(event, win, serverUrl) {
@@ -31,13 +32,18 @@ function createMeetingMiniController({ BrowserWindow, screen, ipcMain, preload, 
     return miniWindow && !miniWindow.isDestroyed() && event.sender === miniWindow.webContents;
   }
 
-  function place() {
+  function place(initial = false) {
     if (!miniWindow || miniWindow.isDestroyed()) return;
     const main = getMainWindow();
-    const display = screen.getDisplayMatching(main && !main.isDestroyed() ? main.getBounds() : miniWindow.getBounds());
+    const bounds = miniWindow.getBounds();
+    const display = screen.getDisplayMatching(initial && main && !main.isDestroyed() ? main.getBounds() : bounds);
     const area = display.workArea;
     const size = expanded ? EXPANDED : COMPACT;
-    miniWindow.setBounds({ x: area.x + area.width - size.width - 16, y: area.y + 16, ...size }, false);
+    // Dock only on first creation. Preserve a user's drag position, including
+    // the right edge when expanding, and keep the resized panel on its display.
+    const x = initial ? area.x + area.width - size.width - 16 : bounds.x + bounds.width - size.width;
+    const y = initial ? area.y + 16 : bounds.y;
+    miniWindow.setBounds({ x: Math.max(area.x, Math.min(x, area.x + area.width - size.width)), y: Math.max(area.y, Math.min(y, area.y + area.height - size.height)), ...size }, false);
   }
 
   function createWindow() {
@@ -57,6 +63,7 @@ function createMeetingMiniController({ BrowserWindow, screen, ipcMain, preload, 
       backgroundColor: '#00000000',
       webPreferences: { preload, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
+    place(true);
     miniWindow.setMenuBarVisibility(false);
     miniWindow.setAlwaysOnTop(true, 'floating');
     miniWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -75,8 +82,8 @@ function createMeetingMiniController({ BrowserWindow, screen, ipcMain, preload, 
     const main = getMainWindow();
     if (!state.active || !main || main.isDestroyed() || !main.isMinimized()) { hide(); return; }
     const mini = createWindow();
-    place();
-    if (!mini.isVisible()) mini.showInactive();
+    // State arrives every timer tick: repositioning here would undo native dragging.
+    if (!mini.isVisible()) { place(); mini.showInactive(); }
     if (!mini.webContents.isLoading()) mini.webContents.send('meeting-mini-state-changed', { ...state, expanded });
   }
 

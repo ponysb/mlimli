@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.6.0-245b43" alt="v0.6.0" />
+  <img src="https://img.shields.io/badge/version-v0.8.0-245b43" alt="v0.8.0" />
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-64748b" alt="Windows / macOS / Linux" />
 </p>
@@ -184,7 +184,7 @@ npm start
 
 On Windows PowerShell, use `Copy-Item config.example.json config.json` instead of `cp`. For browser mode, run `npm start` and open `http://127.0.0.1:10860`. Packaging and contribution details live in the [Windows packaging guide](docs/WINDOWS-PACKAGING.md), the [terminal guide](docs/TERMINAL.md), and the repository's development documentation.
 
-For desktop development, prepare the third-party editor sources as described in the [GenOffice build guide](docs/GENOFFICE.md), run `npm run build:office` and `npm run verify:office`, then run `npm run electron`. Editor sources and generated binaries are excluded from this repository; release installers include the required components.
+After building the web assets, run `npm run electron` to start the desktop client. DOCX, XLSX, PPTX, and PDF editing in the standard desktop build uses GenOffice. Follow the [GenOffice build guide](docs/GENOFFICE.md) to build and verify those components.
 
 ## Community and support
 

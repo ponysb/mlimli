@@ -1,6 +1,6 @@
 {
   "name": "mli-agent",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "魔力工作台：本地 Agent 运行时、React 工作台、Electron 桌面入口与可扩展插件系统",
   "type": "module",
   "main": "electron/main.cjs",
@@ -20,7 +20,7 @@
     "build:web:legacy": "vite build --mode legacy",
     "build:office": "node scripts/build-genoffice.mjs",
     "verify:office": "node scripts/verify-genoffice.mjs",
-    "preelectron": "node node_modules/electron/install.js && node scripts/ensure-genoffice.mjs",
+    "preelectron": "node node_modules/electron/install.js",
     "electron": "node scripts/start-electron-dev.mjs",
     "export:client": "node scripts/export-client.mjs",
     "pack:win": "node scripts/package-win.mjs --modern --dir",

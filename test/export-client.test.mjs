@@ -52,6 +52,10 @@ test('客户端发布清单包含完整本地运行代码，不含后台、官�
   const paths = new Set(plan.entries.map(entry => entry.path));
   for (const required of ['README.md', 'README.en.md', 'server.mjs', 'core/loop.mjs', 'react/src/main.jsx', 'electron/main.cjs',
     'plugins/office/lib/ooxml.mjs', 'plugins/computer-use/plugin.mjs', 'plugins/ffmpeg/plugin.mjs', 'config.example.json',
+    'core/local-models.mjs', 'plugins/local-models/runtime.mjs', 'plugins/local-models/serve.py', 'plugins/local-models/hardware.mjs',
+    'plugins/local-models/network.mjs', 'plugins/local-models/catalog.mjs', 'plugins/local-models/catalog-data.json', 'plugins/local-models/release.json',
+    'shared/local-model-context.mjs', 'scripts/sync-polystrata-catalog.py',
+    'react/src/LocalModelSettings.jsx', 'react/src/local-models.css', 'docs/LOCAL-MODELS.md',
     'docs/CLIENT-QUALITY.md', 'docs/MEMORY.md', 'docs/SUBAGENTS.md', 'docs/SCHEDULES.md',
     'test/memory.test.mjs', 'test/subagents.test.mjs', 'test/task-quality.test.mjs', 'test/fixtures/document-evidence.mjs']) {
     assert.ok(paths.has(required), required);

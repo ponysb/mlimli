@@ -28,7 +28,8 @@ test('OAuth registers public PKCE client, validates callback state, stores priva
  assert.ok(!JSON.stringify(oauthStatus(configured)).includes('private-access'));
  await fetch(redirect+'?code=test-code&state='+authUrl.searchParams.get('state'));await job.done;
  assert.equal(job.status,'authorized');assert.equal(oauthProvider(configured).tokens().access_token,'private-access');
- const file=fs.readdirSync(path.join(directory,'.security','mcp-oauth'))[0];assert.equal(fs.statSync(path.join(directory,'.security','mcp-oauth',file)).mode&0o777,0o600);
+ const file=fs.readdirSync(path.join(directory,'.security','mcp-oauth'))[0];assert.ok(file);
+ if(process.platform!=='win32')assert.equal(fs.statSync(path.join(directory,'.security','mcp-oauth',file)).mode&0o777,0o600);
  const other={name:'cancel',url:base+'/other'};let wait2;const ready2=new Promise(r=>wait2=r);const pending=beginOAuth(other,{openBrowser:false,notify:()=>wait2()});await Promise.race([ready2,pending.done.then(()=>{throw new Error(pending.error || 'no redirect')})]);cancelOAuth(other);await pending.done;assert.equal(pending.status,'cancelled');
 });
 

@@ -10,6 +10,7 @@ import { sessionStatistics } from './session-statistics.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sessionsDir } from './paths.mjs';
+import { normalizeSessionDirectories, normalizeRemoteDirectoryPaths } from './session-directories.mjs';
 import { uiPreferences, updateUiPreferences } from './ui-preferences.mjs';
 import { ATTACHMENT_LIMITS, attachmentKind, attachmentMime } from './attachment-types.mjs';
 import { attachmentText, workingAttachmentPath } from './attachment-content.mjs';
@@ -428,6 +429,25 @@ export class Session {
     }
   }
 
+  get additionalDirectories() { return this._lastState('additionalDirectories', []); }
+
+  get remoteDirectoryGrants() { return this._lastState('remoteDirectoryGrants', null); }
+
+  setRemoteDirectoryGrants(workspace, directories) {
+    if (workspace?.kind !== 'ssh' || !workspace.connectionId || !workspace.remotePath) throw new Error('SSH 目录授权缺少连接或项目');
+    const grant = { connectionId: workspace.connectionId, remotePath: workspace.remotePath, directories: normalizeRemoteDirectoryPaths(directories) };
+    this.append({ type: 'state', remoteDirectoryGrants: grant });
+    this.touchIndex();
+    return grant.directories;
+  }
+
+  setAdditionalDirectories(directories) {
+    const additionalDirectories = normalizeSessionDirectories(directories);
+    this.append({ type: 'state', additionalDirectories });
+    this.touchIndex();
+    return additionalDirectories;
+  }
+
   setTitle(title) {
     this.append({ type: 'state', title });
     this.touchIndex({ title });
@@ -562,6 +582,8 @@ export class Session {
       rootSessionId: this.rootSessionId || this.id,
       title: this.title,
       mode: this.mode,
+      additionalDirectories: this.additionalDirectories,
+      remoteDirectoryGrants: this.remoteDirectoryGrants,
       desktopEnabled: this.desktopEnabled,
       expertId: this.expertId,
       expertPrompt: this.expertPrompt,

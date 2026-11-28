@@ -15,6 +15,7 @@ export default function BrowserWorkspace({ browserId, initialUrl = '', agentOwne
   const [menu, setMenu] = useState(null), [extensions, setExtensions] = useState([]), [zoom, setZoom] = useState(1), [findOpen, setFindOpen] = useState(false), [findText, setFindText] = useState('');
   const [history, setHistory] = useState([]), [downloads, setDownloads] = useState([]), [menuNotice, setMenuNotice] = useState('');
   const [pickerActive, setPickerActive] = useState(false);
+  const [menuPreview, setMenuPreview] = useState('');
   const surface = useRef(null), mounted = useRef(true), menuHandler = useRef(null), zoomRef = useRef(1);
   const desktop = window.desktop, supported = Boolean(desktop?.openUrl);
   const fail = error => { if (mounted.current) onError?.(error); };
@@ -63,15 +64,29 @@ export default function BrowserWorkspace({ browserId, initialUrl = '', agentOwne
       const rect = surface.current?.getBoundingClientRect();
       if (rect && !ended) {
         // Native views sit above renderer DOM, regardless of CSS z-index.
-        const panel = surface.current.closest('.browser-workspace')?.querySelector('.browser-menu');
-        const top = Math.min(rect.bottom, Math.max(rect.y, panel?.getBoundingClientRect().bottom || rect.y));
-        desktop.setAppBrowserBounds({ x: rect.x, y: top, width: Math.max(1, rect.width), height: Math.max(0, rect.bottom - top) }).catch(fail);
+        // Freeze the page behind DOM menus instead of resizing the native view.
+        // Native views always cover renderer DOM, regardless of z-index.
+        desktop.setAppBrowserBounds(menu && menuPreview ? null : { x: rect.x, y: rect.y, width: Math.max(1, rect.width), height: Math.max(0, rect.height) }).catch(fail);
       }
     };
     const observer = new ResizeObserver(update); observer.observe(surface.current); window.addEventListener('resize', update);
     const timer = window.setInterval(update, 120); update();
     return () => { ended = true; clearInterval(timer); observer.disconnect(); window.removeEventListener('resize', update); desktop.setAppBrowserBounds(null).catch(() => {}); };
-  }, [active, supported, browserId, Boolean(page?.url), menu, findOpen]);
+  }, [active, supported, browserId, Boolean(page?.url), menu, menuPreview, findOpen]);
+
+  useEffect(() => {
+    if (!menu || !active || !page?.url) { setMenuPreview(''); return; }
+    let cancelled = false;
+    desktop.browserPageAction({ browserId, action: 'preview' }).then(result => {
+      if (!cancelled && result?.dataUrl) setMenuPreview(result.dataUrl);
+    }).catch(error => { if (!cancelled) { setMenu(null); fail(error); } });
+    const dismiss = event => {
+      if (event.type === 'keydown' ? event.key === 'Escape' : !event.target.closest('.browser-toolbar-menu')) setMenu(null);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', dismiss);
+    return () => { cancelled = true; document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', dismiss); };
+  }, [Boolean(menu), active, browserId, Boolean(page?.url)]);
 
   useEffect(() => {
     if (!pickerActive || !supported || !page?.url) return undefined;
@@ -231,7 +246,7 @@ export default function BrowserWorkspace({ browserId, initialUrl = '', agentOwne
       {menuNotice && <div className="browser-menu-notice" role="status">{menuNotice}</div>}
     </div>
     {findOpen && <form className="browser-find" onSubmit={find}><Search size={14}/><input autoFocus aria-label="在页面中查找" value={findText} onChange={event => setFindText(event.target.value)} placeholder="在页面中查找"/><button type="submit">查找</button><button type="button" title="关闭查找" aria-label="关闭查找" onClick={closeFind}><X size={15}/></button></form>}
-    <div className="browser-surface" ref={surface} hidden={!page?.url} />
+    <div className="browser-surface" ref={surface} hidden={!page?.url}>{menu && menuPreview && <img className="browser-surface-preview" src={menuPreview} alt="" aria-hidden="true"/>}</div>
     {!page?.url && <div className="browser-start-page">
       <h2>工具</h2>
       <div className="browser-start-tools">

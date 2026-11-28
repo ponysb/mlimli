@@ -1,3 +1,5 @@
+import { getRunContext } from './run-context.mjs';
+import { normalizeRemoteDirectoryPaths } from './session-directories.mjs';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { validateSshUploadSize } from '../shared/ssh-upload.mjs';
@@ -219,6 +221,7 @@ export async function mutateSshHostFile(connectionId, operation) {
 async function assertNoSymlink(sftp, root, absolute, { allowMissing = false } = {}) {
   const relative = path.posix.relative(root, absolute);
   if (relative === '..' || relative.startsWith('../') || path.posix.isAbsolute(relative)) throw new Error('远程路径超出工作区');
+  await assertHostPathNoSymlink(sftp, root);
   let current = root;
   const rootStat = await call(sftp, 'lstat', root);
   if (isSymlink(rootStat) || !isDirectory(rootStat)) throw new Error('工作区根目录必须是实际目录，不能是符号链接');
@@ -272,8 +275,37 @@ export async function setSshWorkspaceRoot(connectionId, requestedPath) {
   return { ...value, workspaceRoot: connection.workspaceRoot };
 }
 
+// Only Agent runs receive session grants; ordinary workspace HTTP routes retain their root.
+function agentRemoteTarget(connectionId, requested, options = {}) {
+  const { root: primary } = connectionRoot(connectionId);
+  const context = getRunContext(), remote = context?.remoteWorkspace;
+  const scoped = remote?.kind === 'ssh' && remote.connectionId === connectionId && remote.remotePath === primary;
+  if (!scoped || !requested?.startsWith('/')) return { root: primary, ...resolveRemote(primary, requested, options) };
+  const absolute = normalizeSshHostPath(requested);
+  const roots = [primary, ...(context.isolatedWorkspace ? [] : context.additionalDirectories || [])];
+  const root = roots.filter(item => absolute === item || absolute.startsWith(item + '/')).sort((a, b) => b.length - a.length)[0];
+  if (!root) throw new Error('远程路径超出工作区及会话授权目录');
+  if (protectedRemotePath(absolute.slice(1))) throw new Error('远程路径包含受保护的凭据或应用数据');
+  return { root, ...resolveRemote(root, path.posix.relative(root, absolute), options), absoluteInput: true };
+}
+
+export async function validateSshSessionDirectories(connectionId, value) {
+  const directories = normalizeRemoteDirectoryPaths(value);
+  if (!directories.length) return []; // Revocation works even while disconnected.
+  const sftp = await sftpFor(connectionId);
+  const home = await call(sftp, 'realpath', '.');
+  for (const directory of directories) {
+    if (directory === home || protectedRemotePath(directory.slice(1))) throw new Error('请选择具体项目目录，不能授权整个用户主目录或受保护路径');
+    const actual = await call(sftp, 'realpath', directory);
+    if (actual !== directory) throw new Error('远程目录经过符号链接解析，请使用其真实路径');
+    await assertHostPathNoSymlink(sftp, directory);
+    if (!isDirectory(await call(sftp, 'lstat', directory))) throw new Error('远程路径必须是已存在的文件夹');
+  }
+  return directories;
+}
+
 export async function listSshWorkspaceDirectory(connectionId, relativePath = '') {
-  const { root } = connectionRoot(connectionId), target = resolveRemote(root, relativePath);
+  const target = agentRemoteTarget(connectionId, relativePath), { root } = target;
   const sftp = await sftpFor(connectionId);
   await assertNoSymlink(sftp, root, target.absolute);
   const attrs = await call(sftp, 'lstat', target.absolute);
@@ -284,14 +316,14 @@ export async function listSshWorkspaceDirectory(connectionId, relativePath = '')
     if (!isRemoteChildName(item.filename)) continue;
     const child = target.relative ? `${target.relative}/${item.filename}` : item.filename;
     if (protectedRemotePath(child) || isSymlink(item.attrs) || (!isFile(item.attrs) && !isDirectory(item.attrs))) continue;
-    entries.push({ name: item.filename, path: child, type: isDirectory(item.attrs) ? 'directory' : 'file', size: Number(item.attrs.size) || 0, modified: Number(item.attrs.mtime) * 1000 || 0 });
+    entries.push({ name: item.filename, path: target.absoluteInput ? path.posix.join(root, child) : child, type: isDirectory(item.attrs) ? 'directory' : 'file', size: Number(item.attrs.size) || 0, modified: Number(item.attrs.mtime) * 1000 || 0 });
   }
   entries.sort((a, b) => a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'directory' ? -1 : 1);
   return { path: target.relative, root, entries };
 }
 
 export async function readSshWorkspaceFile(connectionId, relativePath, options = {}) {
-  const { root } = connectionRoot(connectionId), target = resolveRemote(root, relativePath, { allowRoot: false });
+  const target = agentRemoteTarget(connectionId, relativePath, { allowRoot: false }), { root } = target;
   const sftp = await sftpFor(connectionId);
   await assertNoSymlink(sftp, root, target.absolute);
   const attrs = await call(sftp, 'lstat', target.absolute);
@@ -307,7 +339,7 @@ export async function readSshWorkspaceFile(connectionId, relativePath, options =
 }
 
 export async function writeSshWorkspaceFile(connectionId, relativePath, content, options = {}) {
-  const { root } = connectionRoot(connectionId), target = resolveRemote(root, relativePath, { allowRoot: false });
+  const target = agentRemoteTarget(connectionId, relativePath, { allowRoot: false }), { root } = target;
   const text = String(content ?? '');
   let format = options;
   if (!options.encoding) {
@@ -429,7 +461,8 @@ export async function deleteSshWorkspaceItem(connectionId, relativePath) {
 }
 
 async function walkSshWorkspace(connectionId, base = '') {
-  const safeBase = safeRemoteRelativePath(base);
+  const target = agentRemoteTarget(connectionId, base);
+  const safeBase = target.absoluteInput ? target.absolute : target.relative;
   const result = [];
   const pending = [safeBase];
   while (pending.length && result.length < 2000) {

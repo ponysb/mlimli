@@ -1,5 +1,5 @@
 // core/paths.mjs —— 工作区路径监狱：所有文件类工具必须经过这里
-// 读 = 工作区 或 程序安装目录（技能/插件文件）；写 = 仅工作区
+// Read: authorized workspace roots or installation resources. Write: authorized workspace roots.
 import path from 'node:path';
 import { getRunContext } from './run-context.mjs';
 import { fileURLToPath } from 'node:url';
@@ -68,7 +68,12 @@ export function setSessionStorageRoot(root) {
 
 export function isWorkspaceRoot(root) { return norm(root) === norm(getWorkspaceRoot()); }
 
-/** 相对/绝对路径 → 工作区内绝对路径；越界（..、符号链接逃逸、盘符切换）直接抛错 */
+export function getWorkspaceRoots() {
+  const context = getRunContext();
+  return [...new Set([getWorkspaceRoot(), ...(!context?.isolatedWorkspace && !context?.remoteWorkspace ? context?.additionalDirectories || [] : [])])];
+}
+
+/** Resolve against an explicitly authorized root, retaining lexical ownership for links. */
 export function resolveInWorkspace(p, { write = false } = {}) {
   if (typeof p !== 'string' || p.trim() === '') throw new Error('路径不能为空');
   validatePath(p);
@@ -76,10 +81,9 @@ export function resolveInWorkspace(p, { write = false } = {}) {
   const abs = path.resolve(workspaceRoot, p);
   // Accept OS aliases of the root (/var -> /private/var on macOS), while
   // retaining the lexical owner check before resolving links inside it.
-  if (!isInside(abs, workspaceRoot) && !isInside(abs, canonicalPath(workspaceRoot))) {
-    throw new Error(`路径越界：${p} 不在工作区 ${workspaceRoot} 内`);
-  }
-  const real = canonicalPath(abs), root = canonicalPath(workspaceRoot);
+  const owner = getWorkspaceRoots().find(root => isInside(abs, root) || isInside(abs, canonicalPath(root)));
+  if (!owner) throw new Error(`路径越界：${p} 不在授权工作目录内`);
+  const real = canonicalPath(abs), root = canonicalPath(owner);
   if (!isInside(real, root)) throw new Error('路径越界：符号链接指向工作区之外');
   assertToolPath(abs, real, { write });
   return abs;
@@ -114,7 +118,7 @@ function assertToolPath(abs, real, { write = false } = {}) {
   const policy = toolSandboxPolicy();
   if (!policy || policy.enabled === false || policy.mode === 'off') return;
   if (write && policy.mode === 'read-only') throw new SandboxError('只读沙箱禁止修改文件');
-  for (const root of new Set([getWorkspaceRoot(), APP_ROOT, DATA_ROOT])) {
+  for (const root of new Set([...getWorkspaceRoots(), APP_ROOT, DATA_ROOT])) {
     // Managed task snapshots live under private runtime storage. Apply their
     // own workspace protections without treating the storage ancestor as data.
     if (getRunContext()?.isolatedWorkspace && root !== getWorkspaceRoot() && isInside(abs, getWorkspaceRoot()) && isInside(real, canonicalPath(getWorkspaceRoot()))) continue;
@@ -138,19 +142,20 @@ export function isInside(abs, root) {
   return a === r || a.startsWith(rootWithSep);
 }
 
-/** 读权限 = 工作区内 或 程序目录内（允许模型按需读技能/插件文件） */
+/** Read grants include session workspace roots and installation resources. */
 export function resolveReadable(p) {
   if (typeof p !== 'string' || !p.trim()) throw new Error('路径不能为空');
   validatePath(p);
   const workspaceRoot = getWorkspaceRoot();
   const abs = path.resolve(workspaceRoot, p);
-  const inWorkspace = isInside(abs, workspaceRoot) || isInside(abs, canonicalPath(workspaceRoot));
+  const workspaceOwner = getWorkspaceRoots().find(root => isInside(abs, root) || isInside(abs, canonicalPath(root)));
+  const inWorkspace = Boolean(workspaceOwner);
   const inApp = isInside(abs, APP_ROOT) || isInside(abs, canonicalPath(APP_ROOT));
   if (!inWorkspace && !inApp) throw new Error(`路径不可读：${p}（仅允许工作区或程序目录）`);
   const real = canonicalPath(abs);
   // The lexical root owns the read: a workspace link into the installation is
   // still an escape, even though explicit installation paths are readable.
-  const owner = inWorkspace ? workspaceRoot : APP_ROOT;
+  const owner = inWorkspace ? workspaceOwner : APP_ROOT;
   if (!isInside(real, canonicalPath(owner))) throw new Error('路径不可读：符号链接指向授权目录之外');
   assertToolPath(abs, real);
   return abs;

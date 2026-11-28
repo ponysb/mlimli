@@ -15,7 +15,7 @@ export default function MeetingHistory({ workspace, get, onOpen }) {
   const items = meetings.filter(item => (!item.workspace || item.workspace === workspace?.path) && item.title.toLowerCase().includes(query.trim().toLowerCase()));
   async function removeMeeting(event, item) {
     event.stopPropagation();
-    if (deleting || !window.confirm(`确定删除“${item.title}”吗？录音和逐字稿将永久删除，已生成的会议纪要会话会保留。`)) return;
+    if (deleting || !window.confirm(`确定删除“${item.title}”吗？录音和逐字稿将永久删除，已生成的会议纪要会话会保留。如已分享，请先在会议详情中撤销分享；删除本地记录不会撤销分享链接。`)) return;
     setDeleting(item.id); setError('');
     try {
       const response = await fetch(`/api/speech/sessions/${item.id}`, { method: 'DELETE' });

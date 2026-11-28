@@ -15,7 +15,7 @@
 .swarm-requirements p { padding-top: 5px; color: var(--muted); }
 .agent-node-dot.root { background: #68717c; }
 .agent-layer { position: fixed; inset: 0; z-index: 140; pointer-events: none; }
-.agent-workspace { position: absolute; pointer-events: auto; display: flex; flex-direction: column; width: min(560px, calc(100vw - 24px)); height: 500px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--panel, #fff); color: var(--ink); box-shadow: 0 8px 32px #090d1426; }
+.agent-workspace { position: absolute; pointer-events: auto; display: flex; flex-direction: column; width: min(560px, calc(100vw - 24px)); height: 500px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--panel, var(--appearance-surface, #fff)); color: var(--ink); box-shadow: 0 8px 32px #090d1426; }
 .agent-workspace-header, .agent-detail-header { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .agent-workspace-header { justify-content: space-between; }
 .agent-workspace h2, .agent-workspace h3, .agent-workspace p { margin: 0; }
@@ -26,10 +26,10 @@
 .agent-icon-button:hover { background: color-mix(in srgb, var(--line) 55%, transparent); color: var(--ink); }
 .agent-map-scroll { flex: 1; min-height: 0; overflow: auto; padding: 44px 34px; }
 .agent-map { position: relative; min-width: max-content; }
-.agent-root-node, .agent-map-node { position: relative; z-index: 1; display: flex; align-items: center; gap: 11px; width: 360px; min-height: 68px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel, #fff); color: var(--ink); text-align: left; }
+.agent-root-node, .agent-map-node { position: relative; z-index: 1; display: flex; align-items: center; gap: 11px; width: 360px; min-height: 68px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel, var(--appearance-surface, #fff)); color: var(--ink); text-align: left; }
 .agent-root-node { margin: 0 auto 58px; }
 .agent-map-node { width: 290px; cursor: pointer; font: inherit; }
-.agent-map-node:hover, .agent-map-node:focus-visible { border-color: #75ac92; background: color-mix(in srgb, #69c985 5%, var(--panel, #fff)); outline: 0; }
+.agent-map-node:hover, .agent-map-node:focus-visible { border-color: #75ac92; background: color-mix(in srgb, #69c985 5%, var(--panel, var(--appearance-surface, #fff))); outline: 0; }
 .agent-node-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 5px; }
 .agent-node-copy b { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .agent-node-copy small { color: var(--muted); font-size: 11px; }
@@ -77,11 +77,11 @@
 .agent-detail-compose textarea { flex: 1; min-width: 0; height: 58px; resize: none; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; }
 .agent-detail-compose textarea:focus { border-color: #75ac92; }
 .agent-detail-compose button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 6px; cursor: pointer; }
-.agent-stop-button { background: #f5e8e7; color: #a44944; }
+.agent-stop-button { background: var(--appearance-raised, #f5e8e7); color: var(--appearance-danger-text, #a44944); }
 .agent-send-button { background: #3b725b; color: white; }
 .agent-detail-compose button:disabled { opacity: .45; cursor: default; }
 .agent-detail-loading, .agent-detail-error { display: flex; align-items: center; gap: 8px; margin: 18px 22px; color: var(--muted); font-size: 12px; }
-.agent-detail-error { color: #b5524b; }
+.agent-detail-error { color: var(--appearance-danger-text, #b5524b); }
 .subagent-message { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
 .subagent-message summary { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--muted); }
 .subagent-message .message-content { margin-top: 6px; }
@@ -92,7 +92,7 @@
 .swarm-metrics > div { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; min-width: 0; }
 .swarm-metrics span { color: var(--muted); font-size: 11px; }
 .swarm-metrics strong { font-size: 16px; font-weight: 600; }
-.swarm-metrics .has-attention strong { color: #ba6a32; }
+.swarm-metrics .has-attention strong { color: var(--appearance-danger-text, #ba6a32); }
 .swarm-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 22px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .swarm-tabs { display: flex; gap: 4px; }
 .swarm-tabs button { display: inline-flex; align-items: center; gap: 7px; padding: 8px 11px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }

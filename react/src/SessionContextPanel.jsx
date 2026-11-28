@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ExternalLink,
   File,
-  FileImage,
   FileText,
   Globe2,
   Image,
@@ -18,7 +17,19 @@ import {
 import { collectSessionContext } from "./session-context.mjs";
 
 const imageExt = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif)$/i;
-const fileIcon = (path) => (imageExt.test(path || "") ? FileImage : FileText);
+function ContextFileVisual({ path }) {
+  const [failedPath, setFailedPath] = useState(null);
+  if (!imageExt.test(path || "") || failedPath === path) return <FileText size={15} />;
+  return (
+    <img
+      className="context-file-thumbnail"
+      src={`/api/file/raw?path=${encodeURIComponent(path)}`}
+      alt=""
+      loading="lazy"
+      onError={() => setFailedPath(path)}
+    />
+  );
+}
 
 function Section({ title, count, visibleCount = count, children }) {
   if (!visibleCount) return null;
@@ -194,7 +205,6 @@ export default function SessionContextPanel({
           visibleCount={visibleGroups.outputs.length}
         >
           {visibleGroups.outputs.map((item, index) => {
-            const Icon = fileIcon(item.path);
             return (
               <button
                 className="context-output"
@@ -205,7 +215,7 @@ export default function SessionContextPanel({
                 }
                 key={`${item.path}-${index}`}
               >
-                <Icon size={16} />
+                <ContextFileVisual path={item.path} />
                 <span>
                   <b>{item.name}</b>
                 </span>
@@ -219,7 +229,6 @@ export default function SessionContextPanel({
           visibleCount={visibleGroups.files.length}
         >
           {visibleGroups.files.map((item) => {
-            const Icon = fileIcon(item.path);
             return (
               <button
                 className="context-row"
@@ -228,7 +237,7 @@ export default function SessionContextPanel({
                 }
                 key={item.path}
               >
-                <Icon size={15} />
+                <ContextFileVisual path={item.path} />
                 <span>
                   <b>{item.name}</b>
                 </span>

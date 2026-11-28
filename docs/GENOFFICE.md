@@ -8,13 +8,14 @@
 
 源码固定为 `cheney-plus/happyoffice` 提交 `d9b77caf8a0f0cd7d536b1f549346db69a537044`，目录 `vendor/genoffice`；上游项目 https://github.com/genspark-ai/genoffice 。未使用 happy-friday-lite 的业务代码。
 
-客户端源码导出不包含 vendor 和二进制资源；构建编辑器前需从上述提交恢复 vendor 源码并应用下述兼容修改。
-
-本地兼容修改：Slides Vite 配置对 React/React DOM 去重；剪贴板格式探测兼容新 Electron。构建脚本将 PDF WASM 路径改为相对于模块目录，便于安装包移动。
+从客户端仓库根目录执行以下命令恢复依赖源码并应用兼容补丁。已有 `vendor/genoffice` 时，先确认它检出的是同一提交。补丁锁定 Sheets 的 Univer 版本、为 Slides 去重 React 依赖，并适配新版 Electron 的剪贴板接口。
 
 需要 Node.js >=22.12、npm，以及构建 XLSX 引擎的 Rust/Cargo 和本机编译工具。
 
 ```sh
+git clone https://github.com/cheney-plus/happyoffice.git vendor/genoffice
+git -C vendor/genoffice checkout --detach d9b77caf8a0f0cd7d536b1f549346db69a537044
+git apply --directory=vendor/genoffice scripts/genoffice-compat.patch
 cd vendor/genoffice
 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --ignore-scripts
 cd ../..
@@ -23,13 +24,15 @@ npm run build:web
 npm run electron
 ```
 
-可按模块构建 `npm run build:office -- docs slides pdf`；各模块依赖共享的 docs 主进程设置通道，因此发行包需同时包含 docs。构建产物位于 `resources/genoffice`，作为桌面组件包随安装包复制，不会将开发用 node_modules 放进安装包。`npm run verify:office` 会校验四个编辑器、WASM、组件平台/架构以及 XLSX 原生文件；Windows 和 macOS 打包在校验失败时直接停止，禁止发布半成品。`npm run electron` 启动前会运行 `scripts/ensure-genoffice.mjs`：它先检查当前平台，再从 `.cache/genoffice/<platform>-<arch>` 恢复已构建组件；缓存不存在时才在本机安装 `vendor/genoffice` 的 npm 依赖并构建 Rust XLSX 引擎。每个平台与架构首次构建一次，后续启动复用缓存。
+Windows PowerShell 在执行依赖安装时，先运行 `$env:ELECTRON_SKIP_BINARY_DOWNLOAD = '1'`，再运行 `npm ci --ignore-scripts`，然后用 `Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD` 清除该设置。如果 Git 克隆失败，也可下载[固定提交的源码归档](https://codeload.github.com/cheney-plus/happyoffice/tar.gz/d9b77caf8a0f0cd7d536b1f549346db69a537044)，解压至 `vendor/genoffice`，从 `git apply` 步骤继续。
+
+可按模块构建 `npm run build:office -- docs slides pdf`；各模块依赖共享的 docs 主进程设置通道，因此发行包需同时包含 docs。构建产物位于 `resources/genoffice`，作为桌面组件包随安装包复制，不会将开发用 node_modules 放进安装包。`npm run verify:office` 会校验四个编辑器、WASM、组件平台/架构以及 XLSX 原生文件；Windows 和 macOS 打包在校验失败时直接停止，禁止发布半成品。`npm run electron` 直接启动 Electron，不再自动检查、恢复或构建 GenOffice 源码。需要构建或校验编辑器时，显式运行 `npm run build:office` 或 `npm run verify:office`。
 
 Web 资源可跨平台共用，但 XLSX 原生引擎必须在目标系统和架构上构建，不能把单一二进制用于所有系统。发布矩阵为 Windows x64、macOS x64、macOS arm64，各自在对应构建机生成组件包；Electron 22/Windows 兼容版和当前 Linux 终端版不包含嵌入编辑器。
 
 ### 平台切换与自动依赖准备
 
-直接运行 `yarn electron` 或 `npm run electron`。启动前先检查组件清单，并真正启动 XLSX 引擎验证加载器和通信协议。已有当前平台组件时直接使用；否则保存原平台组件，从 `.cache/genoffice/<platform>-<arch>` 切换；缺少有效缓存才安装当前平台 npm 依赖并构建。构建和切换使用临时目录及进程锁，失败时保留原组件。中断后的无效缓存和失效锁会在下次启动恢复。
+直接运行 `yarn electron` 或 `npm run electron`。Electron 启动不会触发 GenOffice 源码检查。已有组件会由编辑器在实际打开文档时按当前包状态加载，组件不可用时只影响对应的内嵌编辑功能。需要切换平台组件、恢复缓存或验证 XLSX 原生引擎时，显式运行 `scripts/ensure-genoffice.mjs` 或 `npm run verify:office`。
 
 Windows 构建会读取原生文件实际架构，避免仅修改 `BUILD.json` 掩盖架构错误。MSVC 构建显式使用上游静态 CRT 配置；已有 LLVM MinGW 引擎如依赖 `libunwind.dll`，会自动获取 LLVM MinGW `20261020` 官方归档中的对应架构运行库，校验固定 SHA-256，缓存并随组件保留许可证。只在首次缺失运行库时联网下载，归档约 84 MB，不修改系统 PATH 或安装全局工具链。
 

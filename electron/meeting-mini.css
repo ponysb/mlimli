@@ -1,8 +1,9 @@
 :root { color-scheme: light; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; }
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+body { padding: 12px; }
 button { border: 0; font: inherit; cursor: pointer; }
-.mini-shell { width: 100%; height: 100%; color: #66716d; background: rgba(255, 255, 255, .98); border: 1px solid #dfe7e2; border-radius: 14px; box-shadow: 0 6px 18px rgba(26, 38, 45, .13), 0 1px 2px rgba(26, 38, 45, .07); -webkit-app-region: drag; }
+.mini-shell { width: 100%; height: 100%; color: #66716d; background: rgba(255, 255, 255, .98); border: 0; border-radius: 14px; box-shadow: 0 4px 10px rgba(0, 0, 0, .22), 0 1px 3px rgba(0, 0, 0, .12); -webkit-app-region: drag; }
 .compact-view { display: grid; grid-template-columns: 42px minmax(0, 1fr) 24px 1px 24px; align-items: center; gap: 4px; height: 100%; padding: 4px 6px 4px 9px; }
 .compact-view[hidden] { display: none; }
 .timer { font-variant-numeric: tabular-nums; font-size: 12px; letter-spacing: 0; white-space: nowrap; }

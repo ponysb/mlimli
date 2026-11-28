@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Copy, LoaderCircle, Minus, PanelLeft, Sparkles, Square, X } from "lucide-react";
+import { ThemeToggle } from './Appearance.jsx';
 import FollowMe from "./FollowMe.jsx";
 import { DesktopUpdateStatus } from "./DesktopUpdates.jsx";
 
@@ -50,6 +51,7 @@ export default function DesktopTitlebar() {
         <span>魔力工作台</span>
       </div>
       <div className="desktop-titlebar-actions">
+        <ThemeToggle />
         <button
           className="desktop-sidebar-toggle"
           title="收起或展开导航"

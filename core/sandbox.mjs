@@ -1,10 +1,11 @@
+import { dockerDirectoryMappings, dockerProtectedTarget } from './docker-paths.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { getWorkspaceRoot, DATA_ROOT, isInside } from './paths.mjs';
+import { getWorkspaceRoot, getWorkspaceRoots, DATA_ROOT, isInside } from './paths.mjs';
 import { stopProcessTree } from './process-tree.mjs';
 import { getSandboxPolicy, normalizeSandboxPolicy, setSandboxPolicy, toolSandboxPolicy, SandboxError, PRIVATE_DIRS, READ_ONLY_DIRS, privateFile } from './sandbox-policy.mjs';
 import { ensureWindowsSandboxComponents, windowsSandboxPreflight, windowsRuntimeConfig, windowsReadableToolchains, claimWindowsSandbox, requestWindowsSandboxRelease, describeWindowsSandboxFailure } from './windows-sandbox.mjs';
@@ -395,6 +396,12 @@ export function windowsBrokerEnvironment(source = process.env) {
   return env;
 }
 
+function sandboxRoots(root) {
+  return [...new Set([root, ...getWorkspaceRoots().slice(1).map(directory => fs.realpathSync(directory))])];
+}
+function protectedWorkspaceEntries(roots) {
+  return roots.flatMap(root => protectedEntries(root).map(entry => ({ ...entry, root })));
+}
 function protectedEntries(root) {
   const entries = [];
   let visited = 0;
@@ -436,9 +443,9 @@ const SEATBELT_NETWORK_SERVICES = ['com.apple.dnssd.service', 'com.apple.trustd'
 // Rules every process needs on current macOS. Without them dyld/libSystem
 // aborts at startup (SIGABRT) before the command runs, which is why the
 // previous profile failed on every machine.
-export function seatbeltProfile(root, temporary, policy, entries, { toolchains = [], developerDir = null } = {}) {
-  const reads = [...SEATBELT_SYSTEM_READS, ...(developerDir ? [developerDir] : []), ...toolchains, root, temporary];
-  const metadata = [...new Set([root, temporary, ...toolchains].flatMap(ancestors))];
+export function seatbeltProfile(root, temporary, policy, entries, { toolchains = [], developerDir = null, roots = [root] } = {}) {
+  const reads = [...SEATBELT_SYSTEM_READS, ...(developerDir ? [developerDir] : []), ...toolchains, ...roots, temporary];
+  const metadata = [...new Set([...roots, temporary, ...toolchains].flatMap(ancestors))];
   const files = [...SEATBELT_SYSTEM_FILES, ...(policy.networkAccess ? SEATBELT_NETWORK_FILES : [])];
   const services = ['com.apple.system.opendirectoryd.libinfo', 'com.apple.system.notification_center', ...(policy.networkAccess ? SEATBELT_NETWORK_SERVICES : [])];
   return [
@@ -447,7 +454,7 @@ export function seatbeltProfile(root, temporary, policy, entries, { toolchains =
     `(allow file-read* ${reads.map(p => `(subpath ${sbString(p)})`).join(' ')} ${files.map(p => `(literal ${sbString(p)})`).join(' ')})`,
     // getcwd(), realpath() and module resolution stat every path component.
     `(allow file-read-metadata ${metadata.map(p => `(literal ${sbString(p)})`).join(' ')})`,
-    `(allow file-write* (subpath ${sbString(temporary)})${policy.mode === 'workspace-write' ? ` (subpath ${sbString(root)})` : ''})`,
+    `(allow file-write* (subpath ${sbString(temporary)})${policy.mode === 'workspace-write' ? roots.map(directory => ` (subpath ${sbString(directory)})`).join('') : ''})`,
     '(allow file-write* file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/[0-9]+$"))',
     `(allow mach-lookup ${services.map(name => `(global-name ${sbString(name)})`).join(' ')})`,
     '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))',
@@ -471,31 +478,34 @@ export function windowsHostLaunch(command, env, root) {
   return { command: path.win32.join(env.SystemRoot, 'System32', 'cmd.exe'), args: ['/d', '/s', '/c', `"chcp 65001 >nul & ${command}"`], cwd: root, env, windowsVerbatimArguments: true };
 }
 
-export function buildSandboxLaunch(command, { policy = getSandboxPolicy(), platform = process.platform, root = getWorkspaceRoot(), executable, temporary, entries = [], searchPath } = {}) {
+export function buildSandboxLaunch(command, { policy = getSandboxPolicy(), platform = process.platform, root = getWorkspaceRoot(), executable, temporary, entries = [], roots = [root], searchPath, env: extraEnv = {} } = {}) {
   if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > 100000) throw new SandboxError('命令无效', 'SANDBOX_COMMAND');
   const backend = selectedBackend(policy, platform), env = cleanCommandEnv(platform);
   if (platform !== 'win32' && searchPath) env.PATH = searchPath;
   if (backend === 'windows-native' || backend === 'srt') throw new SandboxError('Anthropic 沙箱后端必须通过专用 broker 启动', 'SANDBOX_UNAVAILABLE');
   if (backend !== 'none' && policy.networkAccess && policy.allowedDomains?.length && !unrestrictedNetwork(policy)) throw new SandboxError('域名白名单仅由 Windows 原生后端执行；当前后端不支持，已阻止执行', 'SANDBOX_CONFIG');
   if (backend === 'none') {
-    const host = hostCommandEnv(platform, process.env, searchPath);
+    const host = { ...hostCommandEnv(platform, process.env, searchPath), ...extraEnv };
     return platform === 'win32' ? { backend, ...windowsHostLaunch(command, host, root) } : { backend, command: '/bin/sh', args: ['-c', command], cwd: root, env: host };
   }
   if (backend === 'docker') {
-    if (root.includes(',') || temporary.includes(',')) throw new SandboxError('Docker 挂载路径不能包含逗号', 'SANDBOX_PATH');
+    if (roots.some(directory => directory.includes(',')) || temporary.includes(',')) throw new SandboxError('Docker 挂载路径不能包含逗号', 'SANDBOX_PATH');
     const container = 'mli-sandbox-' + crypto.randomUUID();
     const user = platform === 'win32' ? '1000:1000' : `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
     const args = ['--context', 'default', 'run', '--rm', '--pull=never', '--name', container, '--label', 'mli-agent.sandbox=true', '--init', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
       '--pids-limit=128', '--memory=1g', '--cpus=2', '--user', user, '--network', policy.networkAccess ? 'bridge' : 'none',
       '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,mode=1777', '--workdir', '/workspace', '--env', 'HOME=/tmp', '--env', 'TMPDIR=/tmp',
       '--env', 'LANG=C.UTF-8', '--env', 'LC_ALL=C.UTF-8', '--mount', `type=bind,source=${root},target=/workspace${policy.mode === 'read-only' ? ',readonly' : ''}`];
+    const mappings = dockerDirectoryMappings(root, roots, platform);
+    for (const mapping of mappings.slice(1)) args.push('--mount', `type=bind,source=${mapping.source},target=${mapping.target}${policy.mode === 'read-only' ? ',readonly' : ''}`);
     for (const item of entries) {
-      const target = '/workspace/' + item.relative;
+      const target = dockerProtectedTarget(item, mappings, platform);
       if (item.hidden && item.directory) args.push('--tmpfs', `${target}:ro,nosuid,nodev,size=1m,mode=000`);
       else args.push('--mount', `type=bind,source=${item.hidden ? (platform === 'win32' ? path.win32 : path.posix).join(temporary, 'empty') : item.source},target=${target},readonly`);
     }
+    for (const key of Object.keys(extraEnv)) args.push('--env', key);
     args.push(policy.dockerImage, '/bin/sh', '-c', command);
-    return { backend, command: executable, args, cwd: os.tmpdir(), env: dockerClientEnv(), container };
+    return { backend, command: executable, args, cwd: os.tmpdir(), env: { ...dockerClientEnv(), ...extraEnv }, container };
   }
   if (backend === 'bubblewrap') {
     if (platform !== 'linux') throw new SandboxError('Bubblewrap 仅支持 Linux', 'SANDBOX_UNAVAILABLE');
@@ -517,20 +527,22 @@ export function buildSandboxLaunch(command, { policy = getSandboxPolicy(), platf
     for (const directory of toolchainPaths(env.PATH, { root, covered: ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/opt'] })) args.push('--ro-bind-try', directory, directory);
     // Same path as on the host, so a host fallback, file tools and the model
     // all agree on where files are.
-    args.push(policy.mode === 'read-only' ? '--ro-bind' : '--bind', root, root);
+    for (const directory of roots) args.push(policy.mode === 'read-only' ? '--ro-bind' : '--bind', directory, directory);
     for (const item of entries) {
-      const target = path.posix.join(root, item.relative);
+      const target = item.source;
       if (item.hidden && item.directory) args.push('--tmpfs', target, '--remount-ro', target);
       else args.push('--ro-bind', item.hidden ? '/dev/null' : item.source, target);
     }
-    args.push('--clearenv', '--setenv', 'PATH', env.PATH, '--setenv', 'HOME', '/tmp/home', '--setenv', 'TMPDIR', '/tmp', '--setenv', 'LANG', env.LANG, '--setenv', 'LC_ALL', env.LC_ALL, '--chdir', root, '--', '/bin/sh', '-c', command);
+    args.push('--clearenv', '--setenv', 'PATH', env.PATH, '--setenv', 'HOME', '/tmp/home', '--setenv', 'TMPDIR', '/tmp', '--setenv', 'LANG', env.LANG, '--setenv', 'LC_ALL', env.LC_ALL);
+    for (const [key, value] of Object.entries(extraEnv)) args.push('--setenv', key, value);
+    args.push('--chdir', root, '--', '/bin/sh', '-c', command);
     return { backend, command: executable, args, cwd: os.tmpdir(), env };
   }
   if (platform !== 'darwin') throw new SandboxError('Seatbelt 仅支持 macOS', 'SANDBOX_UNAVAILABLE');
   const covered = [...SEATBELT_SYSTEM_READS];
-  const profile = seatbeltProfile(root, temporary, policy, entries, { developerDir: macDeveloperDir(), toolchains: toolchainPaths(env.PATH, { root, covered }) });
+  const profile = seatbeltProfile(root, temporary, policy, entries, { roots, developerDir: macDeveloperDir(), toolchains: toolchainPaths(env.PATH, { root, covered }) });
   return { backend, command: '/usr/bin/sandbox-exec', args: ['-p', profile, '/bin/sh', '-c', command], cwd: root,
-    env: { ...env, HOME: temporary, TMPDIR: temporary } };
+    env: { ...env, ...extraEnv, HOME: temporary, TMPDIR: temporary } };
 }
 
 // The Docker CLI is a trusted broker. Its connection settings are never passed
@@ -541,14 +553,14 @@ function dockerClientEnv() {
   return env;
 }
 
-export async function spawnSandboxedCommand(command, { signal, policy = toolSandboxPolicy() ?? getSandboxPolicy() } = {}) {
+export async function spawnSandboxedCommand(command, { signal, env = {}, policy = toolSandboxPolicy() ?? getSandboxPolicy() } = {}) {
   const auto = policy.mode !== 'off' && policy.backend === 'auto';
-  if (!auto) return spawnSandboxedCommandStrict(command, { signal, policy });
+  if (!auto) return spawnSandboxedCommandStrict(command, { signal, env, policy });
   // `auto` means isolation is opportunistic. The approval layer has already
   // authorized this Bash call, so an unusable optional backend must not make
   // the tool unusable. Explicit backend selections remain fail-closed.
   const fallback = async reason => {
-    const host = await spawnSandboxedCommandStrict(command, { signal, policy: { ...policy, mode: 'off' } });
+    const host = await spawnSandboxedCommandStrict(command, { signal, env, policy: { ...policy, mode: 'off' } });
     host.sandbox = { ...host.sandbox, backend: 'host-fallback', requestedBackend: selectedBackend(policy), available: false, reason, fallback: 'host' };
     return host;
   };
@@ -565,7 +577,7 @@ export async function spawnSandboxedCommand(command, { signal, policy = toolSand
       continue;
     }
     try {
-      const child = await spawnSandboxedCommandStrict(command, { signal, policy: candidate });
+      const child = await spawnSandboxedCommandStrict(command, { signal, env, policy: candidate });
       if (reasons.length) child.sandbox.reason = reasons.join('；');
       return child;
     } catch (error) {
@@ -577,16 +589,16 @@ export async function spawnSandboxedCommand(command, { signal, policy = toolSand
   return fallback(reasons.join('；'));
 }
 
-async function spawnSandboxedCommandStrict(command, { signal, policy = toolSandboxPolicy() ?? getSandboxPolicy() } = {}) {
+async function spawnSandboxedCommandStrict(command, { signal, env = {}, policy = toolSandboxPolicy() ?? getSandboxPolicy() } = {}) {
   if (signal?.aborted) throw new SandboxError('任务已停止', 'ABORT_ERR');
   const backend = selectedBackend(policy);
   // Anthropic's Windows runtime always routes through its allowlist proxy and
   // rejects an unrestricted `*` rule. In explicit unrestricted mode, use the
   // cleaned host shell so ordinary curl/PowerShell traffic is not intercepted.
   if (process.platform === 'win32' && backend === 'windows-native' && unrestrictedNetwork(policy)) {
-    return spawnUnrestrictedWindowsCommand(command, { signal, policy });
+    return spawnUnrestrictedWindowsCommand(command, { signal, env, policy });
   }
-  if (backend === 'windows-native' || backend === 'srt') return spawnBrokeredCommand(command, { signal, policy, backend });
+  if (backend === 'windows-native' || backend === 'srt') return spawnBrokeredCommand(command, { signal, env, policy, backend });
   const executable = backend === 'docker' ? findExecutable('docker') : backend === 'bubblewrap' ? findExecutable('bwrap') : null;
   if ((backend === 'docker' || backend === 'bubblewrap') && !executable) throw new SandboxError(backend === 'docker'
     ? '沙箱不可用：请安装并启动 Docker Desktop，再运行 node scripts/build-sandbox-image.mjs'
@@ -600,8 +612,9 @@ async function spawnSandboxedCommandStrict(command, { signal, policy = toolSandb
   const searchPath = await commandSearchPath(root);
   const temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mli-sandbox-')));
   fs.writeFileSync(path.join(temporary, 'empty'), '', { mode: 0o644 });
+  const roots = sandboxRoots(root);
   let launch;
-  try { launch = buildSandboxLaunch(command, { policy, root, executable, temporary, searchPath, entries: backend === 'none' ? [] : protectedEntries(root) }); }
+  try { launch = buildSandboxLaunch(command, { policy, root, executable, temporary, searchPath, env, roots, entries: backend === 'none' ? [] : protectedWorkspaceEntries(roots) }); }
   catch (error) { fs.rmSync(temporary, { recursive: true, force: true }); throw error; }
   if (signal?.aborted) { fs.rmSync(temporary, { recursive: true, force: true }); throw new SandboxError('任务已停止', 'ABORT_ERR'); }
   const child = spawn(launch.command, launch.args, { cwd: launch.cwd, env: launch.env, windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments === true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -630,14 +643,14 @@ async function spawnSandboxedCommandStrict(command, { signal, policy = toolSandb
   return child;
 }
 
-async function spawnUnrestrictedWindowsCommand(command, { signal, policy }) {
+async function spawnUnrestrictedWindowsCommand(command, { signal, env = {}, policy }) {
   if (signal?.aborted) throw new SandboxError('任务已停止', 'ABORT_ERR');
   const root = fs.realpathSync(getWorkspaceRoot());
   const temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mli-host-network-')));
   const launchPolicy = { ...policy, mode: 'off', backend: 'none' };
   let launch;
   try {
-    launch = buildSandboxLaunch(command, { policy: launchPolicy, platform: 'win32', root, temporary });
+    launch = buildSandboxLaunch(command, { policy: launchPolicy, platform: 'win32', root, temporary, env });
   } catch (error) {
     fs.rmSync(temporary, { recursive: true, force: true });
     throw error;
@@ -666,7 +679,7 @@ function sandboxHome() {
   return srtHome;
 }
 
-export function srtRuntimeConfig({ root, policy, entries, home = os.homedir(), searchPath = '', writableHome }) {
+export function srtRuntimeConfig({ root, policy, entries, home = os.homedir(), searchPath = '', writableHome, roots = [root] }) {
   if (path.resolve(root) === path.resolve(home) || path.dirname(root) === root) throw new SandboxError('Anthropic 沙箱需要独立项目目录，不能把用户主目录或根目录作为工作区', 'SANDBOX_PATH');
   // Reads are allowed by default upstream; deny the home directory (keys,
   // tokens, browser data, MLI's own data) and reopen the workspace plus
@@ -677,9 +690,9 @@ export function srtRuntimeConfig({ root, policy, entries, home = os.homedir(), s
     network: { allowedDomains: policy.networkAccess ? [...policy.allowedDomains] : [], deniedDomains: [] },
     filesystem: {
       denyRead: [home, ...entries.filter(item => item.hidden).map(item => item.source)],
-      allowRead: [root, writableHome, ...toolchains],
-      allowWrite: [...(policy.mode === 'workspace-write' ? [root] : []), writableHome],
-      denyWrite: [...entries.filter(item => !item.hidden).map(item => item.source), ...(policy.mode === 'read-only' ? [root] : [])],
+      allowRead: [...roots, writableHome, ...toolchains],
+      allowWrite: [...(policy.mode === 'workspace-write' ? roots : []), writableHome],
+      denyWrite: [...entries.filter(item => !item.hidden).map(item => item.source), ...(policy.mode === 'read-only' ? roots : [])],
     },
   };
 }
@@ -687,7 +700,7 @@ export function srtRuntimeConfig({ root, policy, entries, home = os.homedir(), s
 // Anthropic Sandbox Runtime backends (Windows native, macOS/Linux) run through
 // the long-lived broker: initialization happens once per workspace/policy and
 // commands may run in parallel.
-async function spawnBrokeredCommand(command, { signal, policy, backend }) {
+async function spawnBrokeredCommand(command, { signal, env = {}, policy, backend }) {
   const windows = backend === 'windows-native';
   if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > (windows ? 24000 : 100000)) throw new SandboxError(windows ? 'Windows 命令无效或过长' : '命令无效', 'SANDBOX_COMMAND');
   if (windows && process.platform !== 'win32') throw new SandboxError('原生 Windows 沙箱仅支持 Windows', 'SANDBOX_UNAVAILABLE');
@@ -699,15 +712,16 @@ async function spawnBrokeredCommand(command, { signal, policy, backend }) {
   try { root = fs.realpathSync(getWorkspaceRoot()); }
   catch (error) { throw new SandboxError(`工作区不可访问：${error.message}`, 'SANDBOX_PATH'); }
   if (windows && (!/^[a-z]:\\/i.test(root) || root.startsWith('\\\\'))) throw new SandboxError('原生 Windows 沙箱不支持 UNC 或设备工作区路径', 'SANDBOX_PATH');
-  const entries = protectedEntries(root);
+  const roots = sandboxRoots(root);
+  const entries = protectedWorkspaceEntries(roots);
   // Protect the native broker dependency from writes when developing MLI itself.
   if (helper && isInside(helper.directory, root)) entries.push({ source: helper.directory, hidden: false });
   const hidden = entries.filter(item => item.hidden).map(item => item.source), readOnly = entries.filter(item => !item.hidden).map(item => item.source);
-  const policyKey = { mode: policy.mode, networkAccess: policy.networkAccess, allowedDomains: policy.allowedDomains };
+  const policyKey = { roots, mode: policy.mode, networkAccess: policy.networkAccess, allowedDomains: policy.allowedDomains };
   let launch;
   if (windows) {
     const readable = windowsReadableToolchains(cleanCommandEnv('win32').PATH, { root, dataRoot: DATA_ROOT, extra: bundledToolDirectories() });
-    const config = windowsRuntimeConfig({ root, policy, entries, helper: helper.file, readable });
+    const config = windowsRuntimeConfig({ root, roots, policy, entries, helper: helper.file, readable });
     launch = {
       command: `chcp 65001 >nul & ${command}`,
       // Protected paths that existed at initialization are stamped once; the
@@ -715,19 +729,20 @@ async function spawnBrokeredCommand(command, { signal, policy, backend }) {
       session: { key: sessionKey({ backend, root, policyKey, readable, helper: helper.file }), config, helper: { file: helper.file, directory: helper.directory } },
       perExec: { filesystem: { denyRead: hidden, denyWrite: readOnly } },
       windowsEnv: policy.networkAccess ? { GIT_CONFIG_PARAMETERS: "'http.schannelCheckRevoke'='false'" } : undefined,
+      env,
       brokerEnv: windowsBrokerEnvironment(), claim: claimWindowsSandbox, requestRelease: requestWindowsSandboxRelease,
     };
   } else {
     const searchPath = await commandSearchPath(root);
     const writableHome = sandboxHome();
-    const config = srtRuntimeConfig({ root, policy, entries, searchPath, writableHome });
+    const config = srtRuntimeConfig({ root, roots, policy, entries, searchPath, writableHome });
     const brokerEnv = { ...cleanCommandEnv(), PATH: searchPath, HOME: os.homedir(), TMPDIR: os.tmpdir(), ELECTRON_RUN_AS_NODE: '1' };
     launch = {
       command,
       session: { key: sessionKey({ backend, root, policyKey, filesystem: { ...config.filesystem, denyRead: [], denyWrite: [] } }), config },
       // Per-command filesystem settings replace the session's on macOS/Linux.
       perExec: { filesystem: config.filesystem },
-      env: { HOME: writableHome, PATH: searchPath },
+      env: { HOME: writableHome, PATH: searchPath, ...env },
       brokerEnv, claim: null,
     };
   }

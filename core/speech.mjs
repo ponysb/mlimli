@@ -5,12 +5,16 @@ import { DATA_ROOT, getWorkspaceRoot } from './paths.mjs';
 import { createSpeechWorker, releaseSpeechWorker, warmDictationWorker, speechStatus, installSpeech, selectSpeechModel, removeSpeechModel, closeSpeechWorkers } from '../plugins/local-speech/runtime.mjs';
 import { voiceProfiles, rememberVoice, updateVoice, forgetVoice } from './voice-profiles.mjs';
 import { ttsRoute } from './tts.mjs';
+import { generateMeetingInsights, MEETING_INSIGHTS_VERSION } from './meeting-insights.mjs';
+import { meetingShareRequest, meetingShareSnapshot } from './meeting-share.mjs';
+import { Session } from './session.mjs';
 import { createMeetingCoworker } from './meeting-coworker-runtime.mjs';
 import { shutdownTts, warmLocalTts } from '../plugins/local-speech/tts-runtime.mjs';
 
 const directory = path.join(DATA_ROOT, 'meetings');
 const active = new Map();
 const summaryJobs = new Map();
+const insightJobs = new Map();
 const idleTimer = setInterval(() => {
   for (const session of active.values()) {
     if (Date.now() - session.touched > 120000) {
@@ -101,7 +105,7 @@ function running(id) {
   session.touched = Date.now();
   return session;
 }
-export async function speechRoute(req, res, url, { json, readBody, summarize, createCoworker = createMeetingCoworker, createWorker = createSpeechWorker }) {
+export async function speechRoute(req, res, url, { json, readBody, summarize, createCoworker = createMeetingCoworker, createWorker = createSpeechWorker, generateInsights = generateMeetingInsights }) {
   const route = url.pathname;
   if (!route.startsWith('/api/speech/')) return false;
   // Recording and installation APIs only accept requests from this app origin.
@@ -154,7 +158,9 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
     try {
       if (meta.kind === 'meeting' && body.coworkerEnabled === true) {
         session.coworker = createCoworker(meta, () => save(session));
-        warmLocalTts();
+        meta.coworker.speechEnabled = body.coworkerSpeechEnabled !== false;
+        if (session.coworker.state) session.coworker.state.speechEnabled = meta.coworker.speechEnabled;
+        if (meta.coworker.speechEnabled) warmLocalTts();
       }
     } catch (error) {
       releaseSpeechWorker(worker); meta.state = 'interrupted'; save(session); throw error;
@@ -162,21 +168,65 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
     active.set(meta.id, session); save(session);
     json(res, 200, publicMeeting(meta));
   } else {
-    const match = /^\/api\/speech\/sessions\/([a-f0-9-]{36})(?:\/(ready|pcm|media|pause|resume|finish|summary|recording|coworker))?$/.exec(route);
+    const match = /^\/api\/speech\/sessions\/([a-f0-9-]{36})(?:\/(ready|pcm|media|pause|resume|finish|summary|recording|coworker|insights|share))?$/.exec(route);
     if (!match) { json(res, 404, { error: '语音接口不存在' }); return true; }
     const [, id, action] = match;
-    if (action === 'coworker') {
+    if (action === 'share') {
+      const meta = loadMeeting(id);
+      if (meta.kind !== 'meeting' || meta.workspace !== getWorkspaceRoot()) throw new Error('请切换回会议工作目录后分享');
+      if (!['GET', 'POST', 'DELETE'].includes(req.method)) { json(res, 405, { error: '请求方法不支持' }); return true; }
+      if (req.method === 'GET') json(res, 200, await meetingShareRequest(`/${id}`));
+      else if (req.method === 'DELETE') {
+        const current = await meetingShareRequest(`/${id}`);
+        json(res, 200, current.share ? await meetingShareRequest(`/${current.share.id}`, { method: 'DELETE' }) : { deleted: true });
+      } else {
+        if (active.has(id) || !['finished', 'interrupted'].includes(meta.state)) throw new Error('请先结束会议再分享');
+        const body = await readBody(req);
+        const includeTranscript = body.includeTranscript !== false;
+        const snapshot = meetingShareSnapshot(meta, includeTranscript);
+        if (meta.summarySessionId) {
+          const summary = Session.load(meta.summarySessionId);
+          snapshot.minutes = summary?.chain().filter(e => e.type === 'message' && e.role === 'assistant' && !e.toolCalls?.length && typeof e.text === 'string').at(-1)?.text || '';
+        }
+        let recording;
+        if (body.includeRecording !== false && meta.filename && meta.mediaBytes > 0) {
+          const file = path.join(location(id), path.basename(meta.filename));
+          if (!fs.existsSync(file) || !fs.statSync(file).size) throw new Error('原始录制文件缺失，无法分享录音');
+          recording = { file, mime: meta.mime, filename: path.basename(meta.filename) };
+        }
+        json(res, 200, await meetingShareRequest('', { method: 'POST', body: { meeting: snapshot, password: body.password || '', includeTranscript }, recording }));
+      }
+    }
+    else if (action === 'coworker') {
       const session = running(id);
       if (!session.coworker) throw new Error('本次会议未启用数字员工');
       if (session.meta.workspace !== getWorkspaceRoot()) throw new Error('请切换回会议工作目录后操作数字员工');
       if (req.method === 'POST') {
         const body = await readBody(req);
         if (session.meta.state === 'paused') throw new Error('会议已暂停，请先继续会议');
-        if (body.action === 'stop') session.coworker.requestStop();
+        if (typeof body.speechEnabled === 'boolean') { session.meta.coworker.speechEnabled = body.speechEnabled; if (session.coworker.state) session.coworker.state.speechEnabled = body.speechEnabled; save(session); }
+        else if (body.action === 'stop') session.coworker.requestStop();
         else if (typeof body.text === 'string' && body.text.trim() && body.text.length <= 6000) session.coworker.input(body.text, { speaker: '会议主持人（文字）' });
         else throw new Error('请输入 1–6000 字的会议消息');
       } else if (req.method !== 'GET') { json(res, 405, { error: '请求方法不支持' }); return true; }
       json(res, 200, session.meta.coworker);
+    }
+    else if (action === 'insights' && req.method === 'POST') {
+      const meta = loadMeeting(id);
+      if (meta.workspace !== getWorkspaceRoot()) throw new Error('请切换回会议工作目录后更新总结');
+      if (!meta.segments.length) throw new Error('等待转写内容后即可生成总结');
+      const count = meta.segments.length;
+      if (meta.insights?.segmentCount === count && meta.insights.schemaVersion === MEETING_INSIGHTS_VERSION) { json(res, 200, meta.insights); return true; }
+      if (!insightJobs.has(id)) {
+        const snapshot = structuredClone(meta);
+        const job = Promise.resolve().then(() => generateInsights(snapshot)).then(result => {
+          const latest = loadMeeting(id);
+          latest.insights = { ...result, schemaVersion: MEETING_INSIGHTS_VERSION, segmentCount: count, updatedAt: Date.now() }; save({ meta: latest });
+          return latest.insights;
+        }).finally(() => insightJobs.delete(id));
+        insightJobs.set(id, job);
+      }
+      json(res, 200, await insightJobs.get(id));
     }
     else if (action === 'ready' && req.method === 'GET') {
       const session = running(id); await session.initialized;
@@ -288,8 +338,22 @@ export async function speechRoute(req, res, url, { json, readBody, summarize, cr
       const meta = loadMeeting(id);
       if (!meta.filename) throw new Error('尚无录制文件');
       const file = path.join(location(id), path.basename(meta.filename));
-      res.writeHead(200, { 'content-type': meta.mime, 'content-length': fs.statSync(file).size, 'content-disposition': `attachment; filename="${meta.filename}"` });
-      fs.createReadStream(file).pipe(res);
+      const size = fs.statSync(file).size;
+      let start = 0, end = size - 1;
+      if (req.headers.range) {
+        const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
+        if (range && (range[1] || range[2])) {
+          start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+          end = range[1] && range[2] ? Math.min(Number(range[2]), end) : end;
+        } else start = size;
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) {
+          res.writeHead(416, { 'content-range': `bytes */${size}` }); res.end(); return true;
+        }
+      }
+      res.writeHead(req.headers.range ? 206 : 200, { 'content-type': meta.mime, 'content-length': Math.max(0, end - start + 1), 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', 'content-disposition': `${url.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; filename="${path.basename(meta.filename)}"`, ...(req.headers.range ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}) });
+      if (!size) { res.end(); return true; }
+      const stream = fs.createReadStream(file, { start, end });
+      res.on('close', () => stream.destroy()); stream.on('error', () => res.destroy()); stream.pipe(res);
     } else json(res, 405, { error: '请求方法不支持' });
   }
   return true;

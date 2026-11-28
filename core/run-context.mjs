@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
+import { normalizeSessionDirectories, normalizeRemoteDirectoryPaths, remoteSessionDirectories } from './session-directories.mjs';
 import { launchesExternalBrowser } from './desktop-policy.mjs';
 import { assertMemoryTool } from './memory-policy.mjs';
 
@@ -21,6 +22,7 @@ export function createRunContext({ session, executionRoot, modelSelection, confi
     agentId: session.id, rootSessionId: session.rootSessionId || session.id,
     sessionStorageRoot: storageRoot, executionRoot: path.resolve(executionRoot || storageRoot),
     modelSelection, config: structuredClone(config), profileOwnerId: options.profileOwnerId || 'local', ...options,
+    additionalDirectories: Object.freeze(options.isolatedWorkspace ? [] : options.remoteWorkspace?.kind === 'ssh' ? normalizeRemoteDirectoryPaths(options.additionalDirectories ?? remoteSessionDirectories(session, options.remoteWorkspace)) : normalizeSessionDirectories(options.additionalDirectories ?? session.additionalDirectories ?? [])),
     executionEnvironment: executionEnvironment(options.executionEnvironment),
   });
 }
@@ -29,8 +31,9 @@ export function assertAgentTool(tool, args = {}) {
   assertMemoryTool(tool.name);
   const context = getRunContext();
   if (context?.remoteWorkspace?.kind === 'ssh') {
-    const supported = new Set(['read_file', 'write_file', 'edit_file', 'bash', 'grep', 'find', 'list_memories', 'read_memory', 'search_memories', 'search_history', 'write_memory', 'delete_memory', 'read_team_memory', 'search_team_memories', 'web_fetch']);
+    const supported = new Set(['read_file', 'write_file', 'edit_file', 'bash', 'grep', 'find', 'list_memories', 'read_memory', 'search_memories', 'search_history', 'write_memory', 'delete_memory', 'read_team_memory', 'search_team_memories', 'web_fetch', 'list_credentials', 'run_with_credentials', 'list_credential_scripts', 'run_credential_script', 'save_credential_script']);
     if (!supported.has(tool.name)) throw new Error(`SSH 远程工作区暂不支持 ${tool.name}，不会改用本机路径执行；请使用 read_file、write_file、edit_file、grep、find 或 bash。`);
+    if (['run_with_credentials', 'run_credential_script', 'save_credential_script'].includes(tool.name)) throw new Error('密码存储脚本只允许在本机工作区执行，不能把本机凭据发送到 SSH 远程工作区');
     if (tool.name === 'bash' && (context.readOnly || context.sandboxPolicy?.mode === 'read-only')) throw new Error('只读 Agent 禁止在 SSH 服务器执行 shell 命令');
   }
   if (context?.allowedTools && !context.allowedTools.includes(tool.name)) throw new Error(`当前 Agent 无权调用 ${tool.name}`);

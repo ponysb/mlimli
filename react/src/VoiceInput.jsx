@@ -5,12 +5,15 @@ import { BrowserRecording, captureErrorMessage } from './browser-recording.mjs';
 import CaptureSourcePicker from './CaptureSourcePicker.jsx';
 import { DictationMicrophone } from './dictation-microphone.mjs';
 import VoiceProfilesSettings from './VoiceProfilesSettings.jsx';
+import { MeetingAudioMeter } from './meeting-audio-meter.mjs';
 import MeetingWorkspace from './MeetingWorkspace.jsx';
+import { useMeetingInsights } from './use-meeting-insights.mjs';
 import { useMeetingCoworker } from './use-meeting-coworker.mjs';
 import { meetingDuration } from './voice-format.mjs';
 import { dictationDraftUpdate } from './dictation-draft.mjs';
 import { useNativeBrowserOverlay } from './use-native-browser-overlay.mjs';
 import './voice-input.css';
+import './meeting-modal.css';
 
 async function request(url, body, method = 'POST') {
   const response = await fetch(url, { method, signal: AbortSignal.timeout(url === '/api/speech/sessions' ? 30000 : 90000), headers: { 'content-type': 'application/json' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
@@ -36,7 +39,11 @@ export default function VoiceInput({ workspace, onText, onSummary, onOpenSetting
   const [error, setError] = useState(''), [elapsed, setElapsed] = useState(0), [summarizing, setSummarizing] = useState(false), [previewStream, setPreviewStream] = useState(null);
   const [coworkerEnabled, setCoworkerEnabled] = useState(false);
   const coworker = useMeetingCoworker(meeting, phase);
+  const insights = useMeetingInsights(meeting, phase);
+  const [coworkerSpeechEnabled, setCoworkerSpeechEnabled] = useState(true);
   const [profileRevision, setProfileRevision] = useState(0), [notice, setNotice] = useState('');
+  const audioMeter = useRef(null);
+  if (!audioMeter.current) audioMeter.current = new MeetingAudioMeter();
   const state = useRef({ phase: 'idle', media: [], pcm: [], mediaSeq: 0, pcmSeq: 0 });
   const hold = useRef({ pressed: false, long: false });
   const warmRequest = useRef(null);
@@ -184,10 +191,12 @@ export default function VoiceInput({ workspace, onText, onSummary, onOpenSetting
     if (!workspace) { releaseCapture(); if (nextKind === 'meeting') setOpen(true); setError('请先选择工作目录'); return; }
     if (!status?.ready) { releaseCapture(); openSpeechSettings(); return; }
     const current = { phase: 'starting', kind: nextKind, media: [], pcm: [], segments: [], mediaSeq: 0, pcmSeq: 0, startedAt: Date.now(), autoSummary, coworkerEnabled: nextKind === 'meeting' && coworkerEnabled, cancelled: false };
+    audioMeter.current.reset();
     state.current = current; phaseTo('starting'); setKind(nextKind); setError(''); setPartial(''); setMeeting(null); setPreviewStream(null); setElapsed(0); setCaptureReady(false); setStopRequested(false);
     current.draftBase = document.querySelector('.composer textarea')?.value || '';
     if (nextKind === 'dictation') { setOpen(false); setMeetingPage(false); }
     const recordingCallbacks = {
+      onLevel: level => { if (state.current === current && nextKind === 'meeting') audioMeter.current.push(level); },
       onPcm: data => {
         coworker.hear(data);
         const pcmQueueLimit = current.kind === 'meeting' && current.pcmSeq === 0 ? 1200 : 120;
@@ -225,7 +234,7 @@ export default function VoiceInput({ workspace, onText, onSummary, onOpenSetting
         await current.capture;
         if (current.cancelled || !alive.current) { browser.cleanup(); phaseTo('idle'); return; }
       }
-      const session = request('/api/speech/sessions', { kind: nextKind, mode: nextKind === 'dictation' ? 'audio' : mode, title: title.trim() || `会议 ${new Date().toLocaleString('zh-CN')}`, role, coworkerEnabled: current.coworkerEnabled }).then(meta => { current.id = meta.id; if (alive.current) setMeeting(meta); return meta; });
+      const session = request('/api/speech/sessions', { kind: nextKind, mode: nextKind === 'dictation' ? 'audio' : mode, title: title.trim() || `会议 ${new Date().toLocaleString('zh-CN')}`, role, coworkerEnabled: current.coworkerEnabled, coworkerSpeechEnabled }).then(meta => { current.id = meta.id; if (alive.current) setMeeting(meta); return meta; });
       const [, meta] = await Promise.allSettled([current.capture, session]);
       await current.capture;
       if (meta.status === 'rejected') throw meta.reason;
@@ -424,10 +433,30 @@ export default function VoiceInput({ workspace, onText, onSummary, onOpenSetting
           <label className="voice-field">纪要类型<select value={role} disabled={busy} onChange={e => setRole(e.target.value)}><option value="minutes">完整纪要</option><option value="actions">决策与行动项</option><option value="interview">访谈问答</option></select></label>
           <label className="voice-check"><input type="checkbox" checked={autoSummary} disabled={busy} onChange={e => setAutoSummary(e.target.checked)}/>结束后自动生成纪要</label>
         </div>
-        <div className="voice-coworker-option"><label className="voice-check"><input type="checkbox" checked={coworkerEnabled} disabled={busy} onChange={event => setCoworkerEnabled(event.target.checked)}/>启用数字员工</label><p>持续聆听、适时参与，明确交办后执行任务；可随时纠正或停止。会议文字交给当前 AI 模型理解，语音回应使用「语音合成」中的来源；在线 Qwen3-TTS 无需安装本地朗读模型，会议转写仍使用当前转写模型。</p><button type="button" className="secondary-action" disabled={busy} onClick={() => { setOpen(false); onOpenSettings?.(); }}>配置语音来源</button></div>
         <div className={`voice-model-row ${status?.ready ? '' : 'unavailable'}`}>
           <span className="voice-model-dot" aria-hidden="true"/><div><span>转写模型</span><strong>{status?.ready ? status.model : '尚未安装'}</strong></div>
           <button type="button" title={status?.ready ? '语音与声纹设置' : '下载语音模型'} aria-label={status?.ready ? '语音与声纹设置' : '下载语音模型'} onClick={() => { setOpen(false); onOpenSettings?.(); }}><Settings2 size={16}/></button>
+        </div>
+        <div className="voice-coworker-option">
+          <div className="voice-coworker-option-heading">
+            <label className="voice-coworker-toggle">
+              <span>数字员工</span>
+              <input type="checkbox" role="switch" aria-label="启用数字员工" aria-controls="voice-coworker-settings" checked={coworkerEnabled} disabled={busy} onChange={event => setCoworkerEnabled(event.target.checked)}/>
+              <span className="voice-coworker-toggle-track" aria-hidden="true"/>
+            </label>
+          </div>
+          {coworkerEnabled && <div id="voice-coworker-settings">
+            <div className="voice-coworker-config-row">
+              <span>语音回复</span>
+              <button type="button" className="secondary-action" disabled={busy} onClick={() => { setOpen(false); onOpenSettings?.(); }}><Settings2 size={14}/>配置语音来源</button>
+            </div>
+            <p>持续聆听、适时参与，明确交办后执行任务；可随时纠正或停止。</p>
+            <label className="voice-check voice-coworker-speech-option">
+              <input type="checkbox" checked={!coworkerSpeechEnabled} disabled={busy} onChange={event => setCoworkerSpeechEnabled(!event.target.checked)}/>
+              <span><strong>关闭语音回复</strong><small>数字员工仅输出文字，仍可理解会议并执行任务</small></span>
+            </label>
+            <p className="voice-coworker-option-note">实时总结和图表无需开启数字员工。语音回复使用「语音合成」中的来源。</p>
+          </div>}
         </div>
         {openingMeeting && <p className="voice-history-loading" role="status">正在读取会议…</p>}
         {error && <p className="voice-error" role="alert">{error}</p>}
@@ -438,5 +467,5 @@ export default function VoiceInput({ workspace, onText, onSummary, onOpenSetting
       </footer>
     </section>
   </div>;
-  return <>{slot && createPortal(<>{standby}{live}{failure}{voiceControl}</>, slot)}{open && createPortal(meetingDialog, document.body)}{sourcePicker && createPortal(<CaptureSourcePicker mode={mode} onCancel={() => { setSourcePicker(false); setOpen(true); }} onSelect={capture => { setSourcePicker(false); setOpen(true); start('meeting', undefined, capture); }}/>, document.body)}{meetingPage && meeting && createPortal(<MeetingWorkspace onTogglePause={togglePause} coworker={coworker} onOpenExecution={id => { setMeetingPage(false); callbacks.current.onSummary?.(id); }} meeting={meeting} phase={phase} mode={mode} previewStream={previewStream} status={status} elapsed={elapsed} partial={partial} speaking={speaking} speaker={speaker} error={error} notice={notice} summarizing={summarizing} speakers={speakers} onFinish={finish} onClose={closeMeeting} onMinimize={() => window.desktop?.windowControl?.('minimize')} onChangeParticipant={changeParticipant} onRememberSpeaker={rememberSpeaker} onDownloadTranscript={() => downloadTranscript().catch(e => setError(e.message))} onSummarize={async () => { await state.current.participantChain; await summarize(meeting); }} onRegenerate={async () => { await state.current.participantChain; await summarize(meeting, true); }}/>, document.body)}</>;
+  return <>{slot && createPortal(<>{standby}{live}{failure}{voiceControl}</>, slot)}{open && createPortal(meetingDialog, document.body)}{sourcePicker && createPortal(<CaptureSourcePicker mode={mode} onCancel={() => { setSourcePicker(false); setOpen(true); }} onSelect={capture => { setSourcePicker(false); setOpen(true); start('meeting', undefined, capture); }}/>, document.body)}{meetingPage && meeting && createPortal(<MeetingWorkspace audioMeter={audioMeter.current} insights={insights} onTogglePause={togglePause} coworker={coworker} onOpenExecution={id => { setMeetingPage(false); callbacks.current.onSummary?.(id); }} meeting={meeting} phase={phase} mode={mode} previewStream={previewStream} status={status} elapsed={elapsed} partial={partial} speaking={speaking} speaker={speaker} error={error} notice={notice} summarizing={summarizing} speakers={speakers} onFinish={finish} onClose={closeMeeting} onMinimize={closeMeeting} onChangeParticipant={changeParticipant} onRememberSpeaker={rememberSpeaker} onDownloadTranscript={() => downloadTranscript().catch(e => setError(e.message))} onSummarize={async () => { await state.current.participantChain; await summarize(meeting); }} onRegenerate={async () => { await state.current.participantChain; await summarize(meeting, true); }}/>, document.body)}</>;
 }

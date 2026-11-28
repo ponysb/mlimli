@@ -5,7 +5,7 @@
   justify-content: center;
   gap: 18px;
   min-width: 0;
-  color: #858d99;
+  color: var(--appearance-muted, #858d99);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

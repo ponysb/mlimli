@@ -1,3 +1,6 @@
+import { remoteSessionDirectories } from './core/session-directories.mjs';
+import { RuntimeLeases } from './core/runtime-leases.mjs';
+import { validateSshSessionDirectories } from './core/ssh-workspace-provider.mjs';
 import { startSshTunnel, stopSshTunnel, listSshTunnels, stopAllSshTunnels } from './core/ssh-tunnel-service.mjs';
 import { terminalAgentBinding, assertTerminalAgentTarget, terminalAgentContext, terminalAgentInstruction } from './core/terminal-agent.mjs';
 import { compileTypesetting } from './core/typesetting-preview.mjs';
@@ -66,9 +69,11 @@ import { stopProcessTree } from './core/process-tree.mjs';
 import { sandboxStatus, updateSandbox, hasActiveSandboxCommands, shutdownSandboxBroker } from './core/sandbox.mjs';
 import { retryBashWithoutSandbox } from './core/sandbox-retry.mjs';
 import { speechRoute, shutdownSpeech, listMeetings } from './core/speech.mjs';
+import { localModelsRoute, shutdownLocalModels } from './core/local-models.mjs';
 import { appCenter } from './core/app-center.mjs';
 import { appCenterRoute } from './core/app-center-http.mjs';
 import { listChannels, channelEvents, channelAdapters, upsertChannel, removeChannel, connectChannel, disconnectChannel, disconnectAll as disconnectChannels, handleIncoming, initializeChannels } from './core/channels.mjs';
+import { deleteCredential, listCredentialTemplates, listCredentials, revealCredential, saveCredential } from './core/credential-vault.mjs';
 
 const cfg = await initializeRuntime();
 appCenter();
@@ -81,7 +86,7 @@ const terminalRuns = new Map();
 const interactiveTerminals = new Map();
 const sshTerminalOwners = new Map();
 const runtimeHost = globalThis.mliRuntimeHost;
-const leases = new Map();
+const leases = new RuntimeLeases({ onPause: gap => console.info(`[runtime] ${new Date().toISOString()} timer paused for ${gap}ms; renewed client leases for 90s`) });
 let shuttingDown = false;
 function shutdown() {
   if (shuttingDown) return;
@@ -90,7 +95,7 @@ function shutdown() {
   disposeSessionReader();
   shutdownSpeech();
   appCenter().shutdown();
-  const sandboxCleanup = shutdownRuntime();
+  const sandboxCleanup = Promise.allSettled([shutdownRuntime(), shutdownLocalModels()]);
   for (const id of terminalRuns.keys()) stopTerminalRun(id);
   for (const id of interactiveTerminals.keys()) stopInteractiveTerminal(id);
   stopAllSshTunnels();
@@ -102,10 +107,11 @@ function shutdown() {
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 if (runtimeHost) {
-  const started = Date.now();
   setInterval(() => {
-    for (const [id, touched] of leases) if (Date.now() - touched > 90000) leases.delete(id);
-    if (!leases.size && !activeSequences.size && !agentManager.hasPending() && Date.now() - started > 90000) shutdown();
+    if (leases.idleExpired() && !activeSequences.size && !agentManager.hasPending()) {
+      console.info(`[runtime] ${new Date().toISOString()} no client leases or background tasks; shutting down`);
+      shutdown();
+    }
   }, 15000).unref();
 }
 let platformLibraryLoadedAt = 0;
@@ -348,6 +354,7 @@ function serveStatic(req, res, pathname) {
 
 // ---------- 路由 ----------
 async function route(req, res, url) {
+  if (await localModelsRoute(req, res, url, { json, readBody, configFile: CONFIG_FILE, onChanged: () => { setLoopConfig(getConfig()); emit('settings_updated', { provider: runtimeInfo().provider }); } })) return;
   if (await appCenterRoute(req, res, url, { json, readBody, stopSession })) return true;
   if (await speechRoute(req, res, url, { json, readBody, summarize: async (meeting, { prompt, transcript }) => {
     if (meeting.summarySessionId) return { sessionId: meeting.summarySessionId };
@@ -368,7 +375,7 @@ async function route(req, res, url) {
   if (pathname === '/api/runtime/prepare-update' && req.method === 'POST') {
     const body = await readBody(req);
     if (!runtimeHost || body.instance !== runtimeHost.instance || !leases.has(body.id)) return json(res, 409, { error: '运行时标识不匹配，请重新打开应用' });
-    for (const [id, touched] of leases) if (Date.now() - touched > 90000) leases.delete(id);
+    leases.prune();
     if (leases.size !== 1 || !leases.has(body.id)) return json(res, 409, { error: '请先退出使用此应用的其他终端或客户端，再重启更新' });
     if (activeSequences.size || [...terminalRuns.values()].some(run => ['starting', 'running'].includes(run.status))) return json(res, 409, { error: '任务或终端命令正在运行，请等待完成或停止后再重启更新' });
     json(res, 200, { ok: true });
@@ -385,7 +392,7 @@ async function route(req, res, url) {
       return;
     }
     if (shuttingDown) return json(res, 503, { error: '运行时正在关闭' });
-    leases.set(body.id, Date.now());
+    leases.touch(body.id);
     return json(res, 200, { ok: true });
   }
   let clientWorkspace = req.headers['x-mli-workspace'];
@@ -1096,6 +1103,25 @@ async function route(req, res, url) {
       summary: url.searchParams.get('summary') !== '0',
     }));
   }
+  if (pathname === '/api/credentials' && req.method === 'GET') {
+    if (!requireLocalApi(req, res, '凭据托管')) return;
+    return json(res, 200, { entries: listCredentials(), templates: listCredentialTemplates() });
+  }
+  if (pathname === '/api/credentials' && req.method === 'POST') {
+    if (!requireLocalApi(req, res, '凭据托管')) return;
+    try { return json(res, 200, { entry: await saveCredential(await readBody(req, 256 * 1024)) }); }
+    catch (error) { return json(res, error.status || 400, { error: error.message }); }
+  }
+  if ((match = m(/^\/api\/credentials\/([\w-]+)\/reveal$/)) && req.method === 'POST') {
+    if (!requireLocalApi(req, res, '凭据回显')) return;
+    try { return json(res, 200, await revealCredential(match[1])); }
+    catch (error) { return json(res, error.status || 400, { error: error.message }); }
+  }
+  if ((match = m(/^\/api\/credentials\/([\w-]+)$/)) && req.method === 'DELETE') {
+    if (!requireLocalApi(req, res, '凭据托管')) return;
+    try { await deleteCredential(match[1]); return json(res, 200, { ok: true }); }
+    catch (error) { return json(res, error.status || 400, { error: error.message }); }
+  }
   if ((match = m(/^\/api\/logs\/([\w-]+)$/)) && req.method === 'GET') {
     const log = await getApiLogAsync(match[1]);
     return log ? json(res, 200, { log }) : notFound(res, '调用记录不存在');
@@ -1588,6 +1614,24 @@ async function route(req, res, url) {
     const value = s.setExpert(expert?.id || '', expert?.prompt || '');
     emit('session_updated', { sessionId: s.id, ...value });
     return json(res, 200, value);
+  }
+  if ((match = m(/^\/api\/session\/([\w-]+)\/directories$/)) && ['GET', 'POST'].includes(req.method)) {
+    if (!requireLocalApi(req, res, '会话目录授权')) return;
+    const s = getSessionOr400(res, match[1]); if (!s) return;
+    const remoteWorkspace = getActiveWorkspace()?.kind === 'ssh' ? getActiveWorkspace() : null;
+    if (req.method === 'GET') return json(res, 200, { additionalDirectories: remoteWorkspace ? remoteSessionDirectories(s, remoteWorkspace) : s.additionalDirectories });
+    if (s.parentSessionId) return json(res, 409, { error: '请在主会话配置额外目录' });
+    if (isRunning(s.id) || activeSequences.has(s.id) || agentManager.pending(s).length || hasActiveSandboxCommands()) return json(res, 409, { error: '任务或命令正在运行，停止后才能修改目录授权' });
+    const body = await readBody(req);
+    try {
+      const validated = remoteWorkspace ? await validateSshSessionDirectories(remoteWorkspace.connectionId, body.additionalDirectories) : body.additionalDirectories;
+      if (isRunning(s.id) || activeSequences.has(s.id) || agentManager.pending(s).length || hasActiveSandboxCommands()) return json(res, 409, { error: '任务或命令正在运行，停止后才能修改目录授权' });
+      if ((getActiveWorkspace()?.id || '') !== (remoteWorkspace?.id || '') && remoteWorkspace) return json(res, 409, { error: '工作区已切换，请重新打开目录设置' });
+      const additionalDirectories = remoteWorkspace ? s.setRemoteDirectoryGrants(remoteWorkspace, validated) : s.setAdditionalDirectories(validated);
+      agentManager.updateDirectoryGrants(s, additionalDirectories, remoteWorkspace);
+      emit('session_directories_changed', { sessionId: s.id, additionalDirectories });
+      return json(res, 200, { additionalDirectories });
+    } catch (error) { return badRequest(res, error.message); }
   }
   if ((match = m(/^\/api\/session\/([\w-]+)\/workspace$/)) && req.method === 'POST') {
     assertWorkspaceIdle();

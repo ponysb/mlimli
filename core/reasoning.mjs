@@ -133,3 +133,30 @@ export function applyReasoning(body, model, protocol, outputLimit) {
     else body.thinking = { type: enabled ? 'enabled' : 'disabled' };
   } else throw new Error('不支持此思考参数映射');
 }
+
+// Summarization is extraction: reserve output for the actual result, not long reasoning.
+// Return a request-local override; never change the user's saved model settings.
+export function extractionReasoningSettings(model = {}, protocol) {
+  const id = [model.canonicalModelId, model.upstreamModelId, model.model, model.name, model.family].filter(Boolean).join(' ').toLowerCase();
+  const reasoning = model.reasoning || {};
+  const adapter = reasoning.adapter;
+  const choices = reasoningChoices(model).map(item => item.value);
+  const field = reasoning.fields?.[protocol] || reasoning.field;
+  if (field && choices.length) {
+    const value = ['none', 'disabled', false, 'minimal', 'low'].find(value => choices.includes(value));
+    if (value !== undefined) return { value };
+  }
+  if (protocol === 'anthropic') return { mode: 'disabled', adapter: 'anthropic-budget' };
+  if (protocol === 'gemini') return { mode: 'disabled', adapter: 'gemini-thinking' };
+  if (protocol !== 'openai-chat' && protocol !== 'openai-responses') return null;
+  if (protocol === 'openai-chat') {
+    if (adapter === 'thinking-type' || /deepseek|doubao|seed-/.test(id)) return { mode: 'disabled', adapter: 'thinking-type' };
+    if (adapter === 'enable-thinking' || /qwen|qvq/.test(id)) return { mode: 'disabled', adapter: 'enable-thinking' };
+  }
+  const efforts = reasoning.supportedEfforts || [];
+  if (adapter === 'openai' || efforts.length || /gpt-[56]|\bo[134](?:\b|-)/.test(id)) {
+    const effort = ['none', 'minimal', 'low'].find(value => efforts.includes(value)) || (!efforts.length ? 'low' : efforts[0]);
+    return { mode: 'effort', adapter: 'openai', effort };
+  }
+  return null;
+}

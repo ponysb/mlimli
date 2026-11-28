@@ -70,7 +70,7 @@ export async function initializeRuntime(options = {}) {
       group.mission.status = 'blocked'; group.mission.blockedReason = '主任务存在结果未知的操作，请从检查点核对恢复';
       agentManager.save(group); continue;
     }
-    const context = createRunContext({ session, config: cfg, executionRoot: policy.executionRoot, modelSelection: resolveModelSelection(policy.modelId), allowedTools: policy.allowedTools, sandboxPolicy: policy.sandboxPolicy, executionEnvironment: policy.executionEnvironment, profileOwnerId: policy.profileOwnerId || 'local', userProfileSnapshot: policy.userProfileSnapshot || { active: null, ownerId: 'local', memoryKey: '' } });
+    const context = createRunContext({ session, config: cfg, executionRoot: policy.executionRoot, remoteWorkspace: policy.remoteWorkspace, modelSelection: resolveModelSelection(policy.modelId), allowedTools: policy.allowedTools, sandboxPolicy: policy.sandboxPolicy, executionEnvironment: policy.executionEnvironment, profileOwnerId: policy.profileOwnerId || 'local', userProfileSnapshot: policy.userProfileSnapshot || { active: null, ownerId: 'local', memoryKey: '' } });
     runSequence(session, `[蜂群恢复]\n原始目标：${group.mission.goal}\n用 agent_inspect 核对已有成果、下属和阻塞，只接续未完成部分，不重复派发已有任务。`, [], { context, ...(recovery.available ? { resumeCheckpointId: recovery.checkpointId } : {}) }).catch(error => emit('error', { sessionId: session.id, message: error.message }));
   }
   return cfg;
@@ -98,11 +98,10 @@ export function contextForSession(session) {
   if (session.parentSessionId && !childTask) throw new Error('子会话缺少角色记录');
   const profile = childTask ? resolveTaskAgent(childTask, config) : null;
   if (profile) profile.tools = childTask.externalAgentId ? ['acp_launch', 'acp_permission'] : childTask.allowedTools || profile.tools;
+  const remoteWorkspace = workspaceForStorageRoot(path.resolve(path.dirname(session.file), '..', '..'));
   let context;
-  context = createRunContext({ session, config, modelSelection: resolveModelSelection(childTask?.modelId), profileOwnerId: accountUserId() || 'local', sandboxPolicy: { ...getSandboxPolicy(), ...(childTask?.readOnly ? { mode: 'read-only' } : {}) }, ...(profile ? { taskId: childTask.taskId, parentAgentId: childTask.parentSessionId, canDelegate: childTask.canDelegate, readOnly: childTask.readOnly, allowedTools: profile.tools, maxSteps: profile.maxSteps, maxDurationMs: profile.maxDurationMs, taskInstruction: childTask.instruction } : {}), changedPaths: new Set(), acquireResource: tool => agentManager.acquireResource(agentManager.group(session, context), session.id, tool), assertResource: (tool, args) => agentManager.assertResource(agentManager.group(session, context), session.id, tool, args), recordUsage: metrics => agentManager.recordUsage(context, metrics) });
-  const remoteWorkspace = workspaceForStorageRoot(context.sessionStorageRoot);
-  if (remoteWorkspace?.kind === 'ssh') context = Object.freeze({ ...context, remoteWorkspace });
-  if (childTask?.executionRoot) context = Object.freeze({ ...context, executionRoot: childTask.executionRoot, isolatedWorkspace: Boolean(childTask.writablePaths) });
+  context = createRunContext({ session, config, remoteWorkspace: remoteWorkspace?.kind === 'ssh' ? remoteWorkspace : undefined, modelSelection: resolveModelSelection(childTask?.modelId), profileOwnerId: accountUserId() || 'local', sandboxPolicy: { ...getSandboxPolicy(), ...(childTask?.readOnly ? { mode: 'read-only' } : {}) }, ...(profile ? { taskId: childTask.taskId, parentAgentId: childTask.parentSessionId, canDelegate: childTask.canDelegate, readOnly: childTask.readOnly, allowedTools: profile.tools, maxSteps: profile.maxSteps, maxDurationMs: profile.maxDurationMs, taskInstruction: childTask.instruction } : {}), changedPaths: new Set(), acquireResource: tool => agentManager.acquireResource(agentManager.group(session, context), session.id, tool), assertResource: (tool, args) => agentManager.assertResource(agentManager.group(session, context), session.id, tool, args), recordUsage: metrics => agentManager.recordUsage(context, metrics) });
+  if (childTask?.executionRoot) context = Object.freeze({ ...context, executionRoot: childTask.executionRoot, isolatedWorkspace: Boolean(childTask.writablePaths), ...(childTask.writablePaths ? { additionalDirectories: [] } : {}) });
   if (!context.userProfileSnapshot) context = Object.freeze({ ...context, userProfileSnapshot: withRunContext(context, () => structuredClone(userProfileSnapshot())) });
   return context;
 }

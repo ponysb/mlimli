@@ -31,7 +31,7 @@ test('meeting mini appears only while a meeting is active and the main window is
   value.main.minimized = true; value.main.emit('minimize');
   assert.equal(value.windows.length, 1); assert.equal(value.windows[0].visible, true);
   assert.deepEqual(value.controller.getState(), { active: true, phase: 'recording', elapsed: 17, transcript: '当前 发言', speaking: true, expanded: false });
-  assert.deepEqual(value.windows[0].bounds, { x: 976, y: 16, width: 208, height: 48 });
+  assert.deepEqual(value.windows[0].bounds, { x: 952, y: 16, width: 232, height: 72 });
   value.main.minimized = false; value.main.emit('restore');
   assert.equal(value.windows[0].visible, false);
 });
@@ -41,7 +41,7 @@ test('meeting mini actions resize, restore and request recording finish', async 
   value.listeners.get('meeting-recording-state')(value.event, { active: true, phase: 'recording' });
   const miniWindow = value.windows[0], event = { sender: miniWindow.webContents };
   await value.handlers.get('meeting-mini-action')(event, 'expand');
-  assert.deepEqual(miniWindow.bounds, { x: 864, y: 16, width: 320, height: 300 });
+  assert.deepEqual(miniWindow.bounds, { x: 840, y: 16, width: 344, height: 324 });
   await value.handlers.get('meeting-mini-action')(event, 'finish');
   assert.ok(value.main.webContents.sent.some(([name]) => name === 'meeting-mini-finish-requested'));
   assert.equal(value.controller.getState().phase, 'stopping');
@@ -54,4 +54,31 @@ test('meeting mini rejects state updates from foreign renderer origins', () => {
   value.listeners.get('meeting-recording-state')({ sender: value.main.webContents, senderFrame: { url: 'https://evil.example' } }, { active: true, phase: 'recording' });
   assert.equal(value.windows.length, 0);
   assert.equal(mini.cleanState({ active: true, phase: 'unknown' }).active, false);
+});
+
+test('dragged mini position survives recording ticks, expand/collapse and hide/show', async () => {
+  const value = fixture(); value.main.minimized = true;
+  const update = () => value.listeners.get('meeting-recording-state')(value.event, { active: true, phase: 'recording', elapsed: 42 });
+  update();
+  const window = value.windows[0], event = { sender: window.webContents };
+  window.setBounds({ x: 350, y: 260, width: 232, height: 72 });
+  for (let tick = 0; tick < 10; tick++) update();
+  assert.deepEqual(window.bounds, { x: 350, y: 260, width: 232, height: 72 });
+  await value.handlers.get('meeting-mini-action')(event, 'expand');
+  assert.deepEqual(window.bounds, { x: 238, y: 260, width: 344, height: 324 });
+  update(); assert.equal(window.bounds.x, 238); assert.equal(window.bounds.y, 260);
+  await value.handlers.get('meeting-mini-action')(event, 'collapse');
+  assert.deepEqual(window.bounds, { x: 350, y: 260, width: 232, height: 72 });
+  value.main.minimized = false; value.main.emit('restore');
+  value.main.minimized = true; value.main.emit('minimize');
+  assert.deepEqual(window.bounds, { x: 350, y: 260, width: 232, height: 72 });
+});
+
+test('expanding a dragged mini near display edges clamps it inside the work area', async () => {
+  const value = fixture(); value.main.minimized = true;
+  value.listeners.get('meeting-recording-state')(value.event, { active: true, phase: 'recording' });
+  const window = value.windows[0];
+  window.setBounds({ x: 0, y: 740, width: 232, height: 72 });
+  await value.handlers.get('meeting-mini-action')({ sender: window.webContents }, 'expand');
+  assert.deepEqual(window.bounds, { x: 0, y: 476, width: 344, height: 324 });
 });

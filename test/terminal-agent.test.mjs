@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import {terminalAgentBinding,assertTerminalAgentTarget,terminalAgentContext} from '../core/terminal-agent.mjs';
 
 test('terminal binding comes from server PTY, unknown and stopped terminals cannot bind',()=>{
  const deps={localTerminals:new Map([['a',{cwd:'/tmp/a',status:'running'}],['b',{cwd:'/tmp/b',status:'exited'}]]),sshOwners:new Map()};
- assert.equal(terminalAgentBinding('a',deps).cwd,'/tmp/a');
+ assert.equal(terminalAgentBinding('a',deps).cwd,path.resolve('/tmp/a'));
  assert.throws(()=>terminalAgentBinding('b',deps));assert.throws(()=>terminalAgentBinding('fake',deps));
 });
 test('SSH binding rejects disconnect, terminal replacement and root change without local fallback',()=>{

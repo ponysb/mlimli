@@ -3,7 +3,7 @@ import { getTtsPlayback, playTtsStream, stopTts } from './local-tts.mjs';
 import { MeetingSpeechQueue } from './meeting-speech-queue.mjs';
 
 export function useMeetingCoworker(meeting, phase) {
-  const [state, setState] = useState(null), [error, setError] = useState(''), [muted, setMuted] = useState(false);
+  const [state, setState] = useState(null), [error, setError] = useState(''), [muted, updateMuted] = useState(meeting?.coworker?.speechEnabled === false);
   const runtime = useRef({});
   const id = meeting?.id, enabled = meeting?.coworker?.enabled === true;
   const active = enabled && phase === 'recording';
@@ -16,8 +16,8 @@ export function useMeetingCoworker(meeting, phase) {
     current.pending = null; stopTts(owner);
   };
   useEffect(() => {
-    setState(meeting?.coworker || null); setError(''); setMuted(false);
-    runtime.current = { id, seen: new Set((meeting?.coworker?.messages || []).map(item => item.id)), lastVoice: Date.now(), active };
+    setState(meeting?.coworker || null); setError(''); updateMuted(meeting?.coworker?.speechEnabled === false);
+    runtime.current = { id, seen: new Set((meeting?.coworker?.messages || []).map(item => item.id)), lastVoice: Date.now(), active, muted: meeting?.coworker?.speechEnabled === false };
     return () => { if (owner) cancelSpeech(); };
   }, [id]);
   useEffect(() => { if (['finished', 'paused'].includes(phase)) setState(meeting?.coworker || null); }, [id, phase, meeting?.coworker]);
@@ -35,6 +35,7 @@ export function useMeetingCoworker(meeting, phase) {
           const latest = value.messages?.findLast(item => item.role === 'assistant');
           const reply = value.replyStream || (latest && { ...latest, status: 'done' });
           const current = runtime.current;
+          if (current.muted && reply?.id) current.seen.add(reply.id);
           if (reply?.status === 'cancelled' && current.reply?.id === reply.id) cancelSpeech();
           else if (reply && reply.status !== 'cancelled' && !current.seen.has(reply.id) && (current.reply?.id === reply.id || Date.now() - reply.at < 15000) && !current.muted) {
             if (current.reply?.id !== reply.id) {
@@ -67,6 +68,14 @@ export function useMeetingCoworker(meeting, phase) {
     }, 80);
     return () => clearInterval(timer);
   }, [id, active, muted]);
+  const setMuted = next => {
+    runtime.current.muted = next;
+    if (next) cancelSpeech();
+    updateMuted(next);
+    fetch(`/api/speech/sessions/${id}/coworker`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ speechEnabled: !next }) }).then(async response => {
+      if (!response.ok) { const value = await response.json(); throw new Error(value.error || '语音设置保存失败'); }
+    }).catch(failure => setError(failure.message));
+  };
   const hear = data => {
     if (!runtime.current.active) return;
     const owner = `meeting:${runtime.current.id}`;

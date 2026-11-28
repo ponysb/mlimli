@@ -1,0 +1,114 @@
+diff --git a/apps/sheets/package.json b/apps/sheets/package.json
+index de718f6..fd9ad31 100644
+--- a/apps/sheets/package.json
++++ b/apps/sheets/package.json
+@@ -34,21 +34,21 @@
+     "@genoffice/ui": "*",
+     "@genoffice/pptx-render": "*",
+     "@genoffice/xlsx-gateway": "*",
+-    "@univerjs/core": "^0.25.1",
+-    "@univerjs/data-validation": "^0.25.1",
+-    "@univerjs/engine-render": "^0.25.1",
+-    "@univerjs/find-replace": "^0.25.1",
+-    "@univerjs/preset-sheets-conditional-formatting": "^0.25.1",
+-    "@univerjs/preset-sheets-core": "^0.25.1",
+-    "@univerjs/preset-sheets-data-validation": "^0.25.1",
+-    "@univerjs/preset-sheets-drawing": "^0.25.1",
+-    "@univerjs/preset-sheets-filter": "^0.25.1",
+-    "@univerjs/preset-sheets-find-replace": "^0.25.1",
+-    "@univerjs/preset-sheets-note": "^0.25.1",
+-    "@univerjs/preset-sheets-sort": "^0.25.1",
+-    "@univerjs/preset-sheets-table": "^0.25.1",
+-    "@univerjs/sheets-filter": "^0.25.1",
+-    "@univerjs/themes": "^0.25.1",
++    "@univerjs/core": "0.25.1",
++    "@univerjs/data-validation": "0.25.1",
++    "@univerjs/engine-render": "0.25.1",
++    "@univerjs/find-replace": "0.25.1",
++    "@univerjs/preset-sheets-conditional-formatting": "0.25.1",
++    "@univerjs/preset-sheets-core": "0.25.1",
++    "@univerjs/preset-sheets-data-validation": "0.25.1",
++    "@univerjs/preset-sheets-drawing": "0.25.1",
++    "@univerjs/preset-sheets-filter": "0.25.1",
++    "@univerjs/preset-sheets-find-replace": "0.25.1",
++    "@univerjs/preset-sheets-note": "0.25.1",
++    "@univerjs/preset-sheets-sort": "0.25.1",
++    "@univerjs/preset-sheets-table": "0.25.1",
++    "@univerjs/sheets-filter": "0.25.1",
++    "@univerjs/themes": "0.25.1",
+     "fast-xml-parser": "^5.3.4",
+     "jszip": "^3.10.1",
+     "pdf-lib": "^1.17.1",
+diff --git a/apps/slides/electron.vite.config.ts b/apps/slides/electron.vite.config.ts
+index 87ea40b..bffb015 100644
+--- a/apps/slides/electron.vite.config.ts
++++ b/apps/slides/electron.vite.config.ts
+@@ -87,7 +87,7 @@ export default defineConfig({
+     plugins: [externalizeDepsPlugin({ exclude: ['@genoffice/electron-utils'] })],
+   },
+   renderer: {
+-    resolve: { alias: workspaceAlias },
++    resolve: { alias: workspaceAlias, dedupe: ['react', 'react-dom'] },
+     plugins: [react()],
+     server: {
+       port: Number(process.env.SLIDES_DEV_PORT) || 5175,
+diff --git a/apps/slides/src/main/slides-main.ts b/apps/slides/src/main/slides-main.ts
+index 3fab81c..c4eaa60 100644
+--- a/apps/slides/src/main/slides-main.ts
++++ b/apps/slides/src/main/slides-main.ts
+@@ -3222,11 +3222,11 @@ export function registerSlidesIpc(): void {
+   })
+ 
+   // Menu-enable probe: is there anything a paste would act on? (no image decode)
+-  ipcMain.handle('slides:clipboard-probe', () => {
++  ipcMain.handle('slides:clipboard-probe', async () => {
+     if (slideClipboard && clipboardMarker('io.genoffice.slides.slide')) return true
+     if (elementClipboard && clipboardMarker('io.genoffice.slides.elements')) return true
+-    if (clipboard.availableFormats().some((f) => f.startsWith('image/'))) return true
+-    return clipboard.readText().trim().length > 0
++    if (clipboard.availableFormats?.().some((f) => f.startsWith('image/'))) return true
++    return (await clipboard.readText()).trim().length > 0
+   })
+ 
+   ipcMain.handle('slides:copy-elements', (e, op: CopyElementsOp) => {
+diff --git a/package-lock.json b/package-lock.json
+index 5d14f27..e69be9a 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -208,21 +208,21 @@
+         "@genoffice/pptx-render": "*",
+         "@genoffice/ui": "*",
+         "@genoffice/xlsx-gateway": "*",
+-        "@univerjs/core": "^0.25.1",
+-        "@univerjs/data-validation": "^0.25.1",
+-        "@univerjs/engine-render": "^0.25.1",
+-        "@univerjs/find-replace": "^0.25.1",
+-        "@univerjs/preset-sheets-conditional-formatting": "^0.25.1",
+-        "@univerjs/preset-sheets-core": "^0.25.1",
+-        "@univerjs/preset-sheets-data-validation": "^0.25.1",
+-        "@univerjs/preset-sheets-drawing": "^0.25.1",
+-        "@univerjs/preset-sheets-filter": "^0.25.1",
+-        "@univerjs/preset-sheets-find-replace": "^0.25.1",
+-        "@univerjs/preset-sheets-note": "^0.25.1",
+-        "@univerjs/preset-sheets-sort": "^0.25.1",
+-        "@univerjs/preset-sheets-table": "^0.25.1",
+-        "@univerjs/sheets-filter": "^0.25.1",
+-        "@univerjs/themes": "^0.25.1",
++        "@univerjs/core": "0.25.1",
++        "@univerjs/data-validation": "0.25.1",
++        "@univerjs/engine-render": "0.25.1",
++        "@univerjs/find-replace": "0.25.1",
++        "@univerjs/preset-sheets-conditional-formatting": "0.25.1",
++        "@univerjs/preset-sheets-core": "0.25.1",
++        "@univerjs/preset-sheets-data-validation": "0.25.1",
++        "@univerjs/preset-sheets-drawing": "0.25.1",
++        "@univerjs/preset-sheets-filter": "0.25.1",
++        "@univerjs/preset-sheets-find-replace": "0.25.1",
++        "@univerjs/preset-sheets-note": "0.25.1",
++        "@univerjs/preset-sheets-sort": "0.25.1",
++        "@univerjs/preset-sheets-table": "0.25.1",
++        "@univerjs/sheets-filter": "0.25.1",
++        "@univerjs/themes": "0.25.1",
+         "fast-xml-parser": "^5.3.4",
+         "jszip": "^3.10.1",
+         "pdf-lib": "^1.17.1",

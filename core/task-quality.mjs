@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { getWorkspaceRoot, resolveReadable } from './paths.mjs';
+import { getWorkspaceRoot, getWorkspaceRoots, resolveReadable } from './paths.mjs';
 import { fileEvidence, sameVerificationEnvironment, verificationEnvironment } from './artifact-evidence.mjs';
 
 const codeExt=/\.(?:[cm]?js|jsx|tsx?|py|go|rs|java|cpp|c|cs|rb|php|sh|ps1)$/i;
@@ -23,7 +23,7 @@ export function sourceEvidence() {
       hash.update(path.relative(root,abs).replaceAll('\\','/'));hash.update('\0');hash.update(fs.readFileSync(abs));hash.update('\0');
     }
   }};
-  try{walk(root);}catch{complete=false;}
+  try{for(const directory of getWorkspaceRoots()){hash.update(directory);hash.update('\0');walk(directory);}}catch{complete=false;}
   return {sha256:hash.digest('hex'),complete,environment};
 }
 export function qualityPolicy(config={}) {const value=config.agent?.quality||{};return {enabled:value.enabled===true,noProgressThreshold:Math.max(2,Math.min(8,Number(value.noProgressThreshold)||3))};}

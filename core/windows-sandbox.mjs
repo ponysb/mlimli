@@ -175,7 +175,7 @@ export function windowsReadableToolchains(pathValue, { root, home = os.homedir()
   return [...result].slice(0, limit);
 }
 
-export function windowsRuntimeConfig({ root, policy, entries, helper, home = os.homedir(), readable = [] }) {
+export function windowsRuntimeConfig({ root, policy, entries, helper, home = os.homedir(), readable = [], roots = [root] }) {
   const norm = value => path.win32.resolve(value).toLowerCase();
   if (norm(root) === norm(home) || norm(root) === norm(path.win32.parse(root).root)) throw new SandboxError('Windows 原生沙箱需要独立项目目录，不能把用户主目录或盘符根作为工作区', 'SANDBOX_PATH');
   const unrestricted = policy.networkAccess && policy.allowedDomains.includes('*');
@@ -185,7 +185,7 @@ export function windowsRuntimeConfig({ root, policy, entries, helper, home = os.
     filesystem: {
       // An explicit project read grant reopens it beneath the profile deny;
       // toolchain directories under the profile are read-only grants.
-      allowRead: [root, ...readable], allowWrite: policy.mode === 'workspace-write' ? [root] : [],
+      allowRead: [...roots, ...readable], allowWrite: policy.mode === 'workspace-write' ? roots : [],
       // The dedicated account has no ambient access to the real user's
       // profile. Denying the whole profile would force Windows to propagate a
       // large inheritable ACL and can stall initialization; the explicit root
@@ -194,7 +194,7 @@ export function windowsRuntimeConfig({ root, policy, entries, helper, home = os.
       // writes. Stamping the same path as deny-write as well makes the native
       // helper replace the read-deny ACE with its narrower write-deny ACE.
       denyRead: entries.filter(item => item.hidden).map(item => item.source),
-      denyWrite: [...entries.filter(item => !item.hidden).map(item => item.source), ...(policy.mode === 'read-only' ? [root] : [])],
+      denyWrite: [...entries.filter(item => !item.hidden).map(item => item.source), ...(policy.mode === 'read-only' ? roots : [])],
     },
   };
 }

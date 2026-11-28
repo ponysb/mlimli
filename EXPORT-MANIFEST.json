@@ -154,13 +154,13 @@
     },
     {
       "path": "core/agent-manager.mjs",
-      "bytes": 41059,
-      "sha256": "844b7eedb043fcb5b2948b792dbe1397e4d9fdec120803a30b1966c93a038aa4"
+      "bytes": 42329,
+      "sha256": "b1f2f05e1ed756f2d892b15c80758a6833c21036ca2ab2e76ca273bc2b947306"
     },
     {
       "path": "core/agent-profiles.mjs",
-      "bytes": 2015,
-      "sha256": "27884201dce5e48b9b5c70a092a6e3cb4a6f230258d3869f78324b8f6022d432"
+      "bytes": 2156,
+      "sha256": "e44741eae08edd09ab2f0a4556b1283676ae6d70b7d4d8c1ba59b78b6c3c1879"
     },
     {
       "path": "core/agent-task-graph.mjs",
@@ -288,9 +288,24 @@
       "sha256": "12a7550d16e31a1547849996969c082f529f865887daa9c06c853a2b6a529b5f"
     },
     {
+      "path": "core/credential-scripts.mjs",
+      "bytes": 4872,
+      "sha256": "c0a87003fd6811e8e6018eab6ce2f7f160605bf9ed170b3268900c1dcbcfc3a4"
+    },
+    {
+      "path": "core/credential-vault.mjs",
+      "bytes": 9700,
+      "sha256": "781955f4ddefa2a02d7c5fba71969789514b04081b94065d35649c0cf4b8d403"
+    },
+    {
       "path": "core/desktop-policy.mjs",
       "bytes": 1045,
       "sha256": "7f3b360b43c626db3449161f3d3be108b17fe3d114156c5b9d2e89372f1333b2"
+    },
+    {
+      "path": "core/docker-paths.mjs",
+      "bytes": 1487,
+      "sha256": "7792e764c3f1263bcda35d94cbe8d103a1f1e40b6d50b47ab677a04c938cefe0"
     },
     {
       "path": "core/document-verifier.cjs",
@@ -359,13 +374,18 @@
     },
     {
       "path": "core/llm.mjs",
-      "bytes": 48118,
-      "sha256": "9da438b3ae6c1ea958b571c52e86b05db12fdd5ab157bf0ec13a23d847f28cb3"
+      "bytes": 48472,
+      "sha256": "e7fd505acadcbacc0096c27c80f89ba548864a97e223204a6bbc866f76fe00fc"
     },
     {
       "path": "core/local-api-security.mjs",
       "bytes": 781,
       "sha256": "dc6e24e7baa7778f399fb1f7019dd44cc46c7facada00d589878dafbc136d2d9"
+    },
+    {
+      "path": "core/local-models.mjs",
+      "bytes": 3847,
+      "sha256": "39b7ad56a721553a451c1c36085d26a47e358f94302bb584852f16a7ad1367a0"
     },
     {
       "path": "core/local-skills.mjs",
@@ -433,6 +453,16 @@
       "sha256": "d061609e99b16a00755c9826d38abe158a12197d758a670448ecfbf480746292"
     },
     {
+      "path": "core/meeting-insights.mjs",
+      "bytes": 10251,
+      "sha256": "7a12b36d2275a0ecdac05e53ad84c3998c48c39f20b699a58e78ed2e7b34236f"
+    },
+    {
+      "path": "core/meeting-share.mjs",
+      "bytes": 4674,
+      "sha256": "4e8bf3f4ad4588f93d4651215da0bff2aa2ed2c200c7706a10c4d063b49ed0b7"
+    },
+    {
       "path": "core/memory-history.mjs",
       "bytes": 3028,
       "sha256": "4236bea840fb7817ebc29cb204226a3f15a85f82b578f1bf78f4bbe89a88e2c8"
@@ -464,8 +494,8 @@
     },
     {
       "path": "core/paths.mjs",
-      "bytes": 8227,
-      "sha256": "a935f0546451f9af6e4af9d1b11e85ef50e0bb6dce93b7c1cd66cdafa4c7fc33"
+      "bytes": 8500,
+      "sha256": "e146ab8b65ab8e0cf3f99e57fab6ce9c5c91f13cfc0fef46ec6813d628acb0c9"
     },
     {
       "path": "core/permissions.mjs",
@@ -519,8 +549,8 @@
     },
     {
       "path": "core/prompts.mjs",
-      "bytes": 20493,
-      "sha256": "bde8db0a18d15a4e578074416be129c6085e4d8984eddf8e5ebe0c28aa76fc53"
+      "bytes": 22695,
+      "sha256": "2848851dd60e3d6b9ff6335f1692c5a6190e6a3f33606025d367ec19dda28d5f"
     },
     {
       "path": "core/providers.mjs",
@@ -539,8 +569,8 @@
     },
     {
       "path": "core/reasoning.mjs",
-      "bytes": 9760,
-      "sha256": "f5d60da79ad5cb30ecdd221cb1b33d3c9c7f18556c7d2a5eab696e0479cf9325"
+      "bytes": 11434,
+      "sha256": "ebaf4c527c74c2e0474f838cb9c24aa116a2c906e40ebebc4129e423ebffe14a"
     },
     {
       "path": "core/resource-images.mjs",
@@ -549,8 +579,8 @@
     },
     {
       "path": "core/run-context.mjs",
-      "bytes": 3658,
-      "sha256": "d1d607096c8e06daddd9663cac4d91c9dfb3a2e365b4633c48982ca0ebad066d"
+      "bytes": 4481,
+      "sha256": "110f877070ff4a29790afe1aefbee7c45d74974240047b3eeca87fcc315a646e"
     },
     {
       "path": "core/run-control.mjs",
@@ -563,9 +593,14 @@
       "sha256": "ec247e1a4ff1a1c7bdd555c46caf34fd28cf882a067f85803b782724ebb5d92c"
     },
     {
+      "path": "core/runtime-leases.mjs",
+      "bytes": 1005,
+      "sha256": "6744a7498250de040c727da585d521f3fc2eff73a31f9b036766e92c8d1957bc"
+    },
+    {
       "path": "core/runtime.mjs",
-      "bytes": 20342,
-      "sha256": "3c990b374a8ccbc73e6c2029b0b1fbe290752e771539afe62f766b9d3987a92e"
+      "bytes": 20459,
+      "sha256": "4b08ec7e75a276f1cd4f11c802d17b73024bf883542fdac7612e7096ec83d097"
     },
     {
       "path": "core/sandbox-broker-worker.mjs",
@@ -594,8 +629,8 @@
     },
     {
       "path": "core/sandbox.mjs",
-      "bytes": 52606,
-      "sha256": "7e6ef6c4fb89fd1fc9b9ca711d0efb584c6719c87e182223f1d3f597fc32bf54"
+      "bytes": 53867,
+      "sha256": "742f0ff642b11b744891891bacc8cf499560be23bc93e22cf3e2d8a5c54ad801"
     },
     {
       "path": "core/scheduler.mjs",
@@ -606,6 +641,11 @@
       "path": "core/session-deletion.mjs",
       "bytes": 1697,
       "sha256": "5e65f4c7c809d7f0c4184140f85d7d09cf870bbae931cd87aeb336f944f9caeb"
+    },
+    {
+      "path": "core/session-directories.mjs",
+      "bytes": 2051,
+      "sha256": "6371924ea6646960af7108dd693a66fcd203a05123a4cc600935e5c0ccff991a"
     },
     {
       "path": "core/session-import.mjs",
@@ -629,8 +669,8 @@
     },
     {
       "path": "core/session.mjs",
-      "bytes": 32810,
-      "sha256": "a2fbee5b66e8d11caaee0501e04bc139784eedd59f40960448eed2a182540bce"
+      "bytes": 33918,
+      "sha256": "54d4666205d0537fafb792515e159026f6c2996ef71ba72072df2171b2a43080"
     },
     {
       "path": "core/speech-download.mjs",
@@ -639,8 +679,8 @@
     },
     {
       "path": "core/speech.mjs",
-      "bytes": 19044,
-      "sha256": "a97444b7124c943bac503c9d5bb733593a2afa020aff4ff4575a254969795349"
+      "bytes": 23771,
+      "sha256": "da2f2469afdb8e73553bd2220cc01e1949136f738d21f0fe4cb0e8cb8a0e5f08"
     },
     {
       "path": "core/ssh-app-network.mjs",
@@ -684,8 +724,8 @@
     },
     {
       "path": "core/ssh-workspace-provider.mjs",
-      "bytes": 51438,
-      "sha256": "2c2bb7485d757927fb3d148daf2edf85f42211f06fe41cd6b4858ef01ecd99ca"
+      "bytes": 53740,
+      "sha256": "a950e25df8760be05b008878b6a7a5118d5af337499d61f314dc86b667b44c2b"
     },
     {
       "path": "core/stream.mjs",
@@ -719,13 +759,13 @@
     },
     {
       "path": "core/task-quality.mjs",
-      "bytes": 10485,
-      "sha256": "0fa3910653bc8ed53be8c9748f21c9987cf3baa1d9283b21ca0fdab449ead09e"
+      "bytes": 10595,
+      "sha256": "16037bc36d681845f01ff5104030d9c9e2e9303fb5524e39071bca5cc9c25518"
     },
     {
       "path": "core/task-summary.mjs",
-      "bytes": 3075,
-      "sha256": "553cdb933ac18978dfcae0187d186c9fe4e703d665ec9761d06aba0df397248d"
+      "bytes": 3130,
+      "sha256": "6bb549bd148d4771b331c3df144831a800896a6bf065c5a64d2b7c52053f7645"
     },
     {
       "path": "core/team-memory.mjs",
@@ -754,8 +794,8 @@
     },
     {
       "path": "core/tools.mjs",
-      "bytes": 31046,
-      "sha256": "2d82065f3f238c117c97f0571073ddcbe8019f60fa6800651e8db036619d60e6"
+      "bytes": 42531,
+      "sha256": "8ed10f4c9a2598b29ef85a05a6f039dbcb8cd71c05c680f11563ca34dfcacbfc"
     },
     {
       "path": "core/tts-service.mjs",
@@ -809,8 +849,8 @@
     },
     {
       "path": "core/windows-sandbox.mjs",
-      "bytes": 16285,
-      "sha256": "5076908977e3afbe638c6e167b60d80834b2ad9ca54c5b7029049fa98d21e2de"
+      "bytes": 16303,
+      "sha256": "c8a58b343583868994d424bd59a7803e790ac1243ed41c36bba5b9cdcfe6b799"
     },
     {
       "path": "core/workspace-files.mjs",
@@ -849,8 +889,13 @@
     },
     {
       "path": "docs/GENOFFICE.md",
-      "bytes": 6360,
-      "sha256": "d1484d93eb7cc0d6e0686f75db7dfe56574681cf4b5742cd5c6fcaaad6ca9a9d"
+      "bytes": 6758,
+      "sha256": "4d51a05d5b9eef62233d1d20f2e9bfb0b594f254e2e47b914c09027cb27549cb"
+    },
+    {
+      "path": "docs/LOCAL-MODELS.md",
+      "bytes": 6830,
+      "sha256": "27853d74c7ef3f7bc7b484ac6301dfa99dd14390751d7851e8df67206ac65529"
     },
     {
       "path": "docs/LSP.md",
@@ -924,8 +969,8 @@
     },
     {
       "path": "docs/WINDOWS-PACKAGING.md",
-      "bytes": 14794,
-      "sha256": "d05131fc80349ddcd9aa346c32cf5801ee9324307fa6413be80ac50b2787924d"
+      "bytes": 14915,
+      "sha256": "22c05ebc3cfe2d81b8d81f6604b0479296c4738bd01ab06c93f157bc2842e12b"
     },
     {
       "path": "electron/app-center.cjs",
@@ -1009,8 +1054,8 @@
     },
     {
       "path": "electron/main.cjs",
-      "bytes": 16410,
-      "sha256": "60f182d388dbded1c3da7aff42ad2d5a6094e11db35263c0ac932cd8afe8cacc"
+      "bytes": 16570,
+      "sha256": "16a8d50b09fa5abb22921b0c35c7a9b532eafdc7c8ef6275787e365f4588bd86"
     },
     {
       "path": "electron/mcp-authorization.cjs",
@@ -1019,13 +1064,13 @@
     },
     {
       "path": "electron/meeting-mini.cjs",
-      "bytes": 5472,
-      "sha256": "f1bcb3c1182ca27a369fe7803c0cfcf5bf4609b83566a3bb15132afdbc5635cc"
+      "bytes": 6095,
+      "sha256": "d0ed960b764b75c627eaa13736ef63d04b243139d8567e4e3ceeec61d5249d5f"
     },
     {
       "path": "electron/meeting-mini.css",
-      "bytes": 3605,
-      "sha256": "25cefd78a6ee94f6c49fc7cfedf177a6dbe5f6899b4ed477faa97fde2d89c8f6"
+      "bytes": 3607,
+      "sha256": "d9f35169ec2986a253869fb0fd98962bdc9fbb01e3fb265b2542fc2ab5ff9e3d"
     },
     {
       "path": "electron/meeting-mini.html",
@@ -1095,12 +1140,12 @@
     {
       "path": "package-lock.json",
       "bytes": 497652,
-      "sha256": "29df924c8d682cc007fdd79eb0dc9e8e85eef22c015e92e0922caef38481f27b"
+      "sha256": "21bb9c2845456e998312ae52c1128d9c511aa416094a671ee9dafbac34b6482c"
     },
     {
       "path": "package.json",
-      "bytes": 3546,
-      "sha256": "70f4715826b19e600fdcbcd481e8443e769d8ec292bd3d9a71d400b7f0a32059"
+      "bytes": 3509,
+      "sha256": "621fef21bb5406efb3776854e702c0b446e0c3d825db1e9f59cea6ebdfece8e9"
     },
     {
       "path": "PLUGIN-COMPATIBILITY.md",
@@ -3196,6 +3241,41 @@
       "path": "plugins/linear/THIRD-PARTY-NOTICE.md",
       "bytes": 189,
       "sha256": "ebd11765ea4fcc307fbe51a709eccb6c122d05a8b6ca328f5f3597be0b1a4d24"
+    },
+    {
+      "path": "plugins/local-models/catalog-data.json",
+      "bytes": 77062,
+      "sha256": "3148fa29e550f82d9de6d8bfeb37ad5408b92f869cc5be712d7beb648826670f"
+    },
+    {
+      "path": "plugins/local-models/catalog.mjs",
+      "bytes": 1068,
+      "sha256": "ac0c652350ec7f9c9c5cfad12d8984a168e167aaa40453c4fc4f57612b563f23"
+    },
+    {
+      "path": "plugins/local-models/hardware.mjs",
+      "bytes": 6369,
+      "sha256": "2b2b98e28fa94f35f5dcc439932ef6d8eb57861e93afc29f53d2d3d3c37caaa5"
+    },
+    {
+      "path": "plugins/local-models/network.mjs",
+      "bytes": 9762,
+      "sha256": "59ceaa18aa3341bda4e93775e4882545541a13ac1d676dd8c9d2267f6079da8c"
+    },
+    {
+      "path": "plugins/local-models/release.json",
+      "bytes": 3574,
+      "sha256": "ef86525a81478f3d50f341b6e1d93a14e2716631847f8513b8c2b29773fa37b4"
+    },
+    {
+      "path": "plugins/local-models/runtime.mjs",
+      "bytes": 33315,
+      "sha256": "37005871da79bbd1848ca6914ca72d6502c9784f66e287e24aa8be499ff1b658"
+    },
+    {
+      "path": "plugins/local-models/serve.py",
+      "bytes": 1306,
+      "sha256": "a32e861c60d60319ac465dc66f700bab2c002f851ab6316e2009f575e606bdda"
     },
     {
       "path": "plugins/local-speech/asr.py",
@@ -12234,8 +12314,8 @@
     },
     {
       "path": "react/src/acp-settings.css",
-      "bytes": 2433,
-      "sha256": "a9fccad12e2f5a590da22560f4ffec8ba6489a17d056693a3542942789e11c95"
+      "bytes": 2856,
+      "sha256": "51a2b050c7283abdd075a834c50abcc21dd7cc5e8df8329f5a5b9f30c550776f"
     },
     {
       "path": "react/src/AcpSettings.jsx",
@@ -12244,8 +12324,8 @@
     },
     {
       "path": "react/src/action-popover.css",
-      "bytes": 1971,
-      "sha256": "c8f236a3ff59d2b2faf38db03abd9da0f4ebc2f19e6cd5b9b0c7cba6df050727"
+      "bytes": 2277,
+      "sha256": "5da84dc1d8da9cebff61d13dd9f338a0c608dff9befb19171ef2d58c45390a5a"
     },
     {
       "path": "react/src/ActionPopover.jsx",
@@ -12264,8 +12344,8 @@
     },
     {
       "path": "react/src/app-center.css",
-      "bytes": 15730,
-      "sha256": "5d9120f4e6a78c343e4ccf4dc6a7ddf2f3e6b8f88c6cf81cab07698e258c1482"
+      "bytes": 17827,
+      "sha256": "fbb60d748dda0ddbd8193b5dfaa4036e91f83aae39f6ce844876919906cab8c8"
     },
     {
       "path": "react/src/AppCenter.jsx",
@@ -12273,24 +12353,39 @@
       "sha256": "d2c899aa86cc2777f54016d235212846e5a978a7cd0480ef8ac51563092a86d3"
     },
     {
+      "path": "react/src/appearance.css",
+      "bytes": 6953,
+      "sha256": "4d99a51ba7b3d76b5c5fe742ffb5e9995e3fbd21d204f15ec9319da5de922c13"
+    },
+    {
+      "path": "react/src/Appearance.jsx",
+      "bytes": 6891,
+      "sha256": "d934b6e262a25062c73c309cbc6a12592b927b0785328a4bfbd296255eb9d0c8"
+    },
+    {
+      "path": "react/src/appearance.mjs",
+      "bytes": 2378,
+      "sha256": "143967ac1a7442a7c919d92a0e5c2f6b4062015458c5f2be0ccab9365e3d872c"
+    },
+    {
       "path": "react/src/browser-recording.mjs",
-      "bytes": 14035,
-      "sha256": "0c26891effe092df6d79b876500d2cf903936d932e2abb682e6324080bb52da1"
+      "bytes": 14499,
+      "sha256": "6b5d08b20493581a703bd94585dea6283f4660c2b4c9b4368421e82e8e51a602"
     },
     {
       "path": "react/src/browser-workspace.css",
-      "bytes": 9135,
-      "sha256": "7b52516fd58826d50c674c1bfaacde2700fa290ff6c5a554e0ba915fa1244bb4"
+      "bytes": 10860,
+      "sha256": "bbe2a5aba4d08556ce2630e94d6415dcd33b70a108232a60981817cbd6b92489"
     },
     {
       "path": "react/src/BrowserWorkspace.jsx",
-      "bytes": 18785,
-      "sha256": "471659b57a8d33de8a6b16e7f76f6e054d61fc3d6e65045b5a7d47810648390d"
+      "bytes": 19762,
+      "sha256": "835ec9d3f351d5b797c38837a0d633ee46f56c78dde21b49039cf48b6363fc2e"
     },
     {
       "path": "react/src/capture-source-picker.css",
-      "bytes": 4365,
-      "sha256": "c51c8dc586c731dba8021b6537b0ec817acbb62c85fb519e6f879270611c2279"
+      "bytes": 4993,
+      "sha256": "150b38fea5e145798176bc253c433770b6c607ff57a56bc00551226fdf1b31d3"
     },
     {
       "path": "react/src/CaptureSourcePicker.jsx",
@@ -12309,8 +12404,8 @@
     },
     {
       "path": "react/src/composer-input.css",
-      "bytes": 4386,
-      "sha256": "b8d2706e0611dbcde3dfb380df56d7141541815fd1ce78dd23117c82d7c15693"
+      "bytes": 5151,
+      "sha256": "156744ce39e43d5c674996ea495efccdc691fbe03befb1f27b3079c270a09edd"
     },
     {
       "path": "react/src/ComposerInput.jsx",
@@ -12333,14 +12428,24 @@
       "sha256": "6fb2ca4570986d6b78d65102958012a72df26b15ed19e9f7608957534a9dc3ca"
     },
     {
+      "path": "react/src/credential-vault.css",
+      "bytes": 12750,
+      "sha256": "a3e0419159e95e78271ffda160bf5554bbd14ce41d07188fab953102d36b41c9"
+    },
+    {
+      "path": "react/src/CredentialVaultSettings.jsx",
+      "bytes": 11851,
+      "sha256": "219713f49ea647dc66ab37ff905a3822254eca0a7f2e39afc6c4ebaef77b79d6"
+    },
+    {
       "path": "react/src/desktop-updates.css",
-      "bytes": 4440,
-      "sha256": "bb07ce975f8e6c73b95de9a38d57c11f6abe9d92a65757985fb09f8d7185954a"
+      "bytes": 5202,
+      "sha256": "d6107fc644c04334b0261187a07d5810602fa88e37a183873d0abeb5f906ed13"
     },
     {
       "path": "react/src/DesktopTitlebar.jsx",
-      "bytes": 4379,
-      "sha256": "59302ab48d07c1ca338d975d32363f8f2e7a7acb3fe95319a8b27566bf49494c"
+      "bytes": 4451,
+      "sha256": "30a41011b7ce4f994a3f4625f3d12ad455be28f1f534142f9d7a941c56ea7747"
     },
     {
       "path": "react/src/DesktopUpdates.jsx",
@@ -12369,8 +12474,8 @@
     },
     {
       "path": "react/src/expert-library.css",
-      "bytes": 16097,
-      "sha256": "d2e232ead3204c733075ebc013b06576fc9450de1cda68e777c6527d5d3c6e2f"
+      "bytes": 19675,
+      "sha256": "6fae52ed519ed1c439eade9d9ca0c2c47a751ddd675a2dbadde96eb02e5aa7c9"
     },
     {
       "path": "react/src/ExpertSkillLibrary.jsx",
@@ -12394,18 +12499,18 @@
     },
     {
       "path": "react/src/film-canvas-production.css",
-      "bytes": 6605,
-      "sha256": "c487cea826af281a9b848e43c56f55335e469fed0715bd337f6cfd6085f74fdc"
+      "bytes": 7797,
+      "sha256": "2008862e78b4d653cd45543f3f8d285a404a8db112c807d8168d55712eaa1305"
     },
     {
       "path": "react/src/film-canvas.css",
-      "bytes": 32441,
-      "sha256": "6173eb8f9bee551ce69369f38eb36d9db743a7d3eb710d15e937bb7ac3fdc1b3"
+      "bytes": 39555,
+      "sha256": "6901ed2e53b866a1d4a962bf43bee7300004386be652fd83966f7cee8546577d"
     },
     {
       "path": "react/src/FilmCanvas.jsx",
-      "bytes": 65617,
-      "sha256": "3deff8ef5e49d43d59c14484f5ce2ba69b4064bac2a2438aa11467bf8981bdad"
+      "bytes": 70414,
+      "sha256": "636fcd200c9b0a9c85c74377d9a5f136b414559513d1ad5227ff45c69500956a"
     },
     {
       "path": "react/src/FilmCanvasCompare.jsx",
@@ -12429,8 +12534,8 @@
     },
     {
       "path": "react/src/follow-me.css",
-      "bytes": 2387,
-      "sha256": "b3375733226fc8bf1323abd6bec1f9a7ae3dfc7bfeadd5e88dc13c436a45551e"
+      "bytes": 2630,
+      "sha256": "819f75928f794305293d7cf7589c27c56a578ec5c661d5adee4cb53e635cfa2a"
     },
     {
       "path": "react/src/FollowMe.jsx",
@@ -12449,8 +12554,8 @@
     },
     {
       "path": "react/src/image-preview.css",
-      "bytes": 1858,
-      "sha256": "9d9cb11ef6f5cb6abc5c1420ce76b3dff84122d316f4e474e5793246f4518223"
+      "bytes": 2044,
+      "sha256": "8ea07c15e798ebafb9d9e923525a0a4994920c1ecb9d3f15c26dc4187b67464c"
     },
     {
       "path": "react/src/ImagePreview.jsx",
@@ -12458,19 +12563,29 @@
       "sha256": "c9244206abbf28a1280bc0fb74dc38b1ad59a9bd8f8c6ea4f658e2c47d975b38"
     },
     {
+      "path": "react/src/local-models.css",
+      "bytes": 10289,
+      "sha256": "54b331c4f5a8c79fc252a23440005614465239db47e02e8eeb01049f23aa724d"
+    },
+    {
       "path": "react/src/local-tts.mjs",
       "bytes": 6349,
       "sha256": "c6f22ba59a75cf2ac7c199947c1b19e7c0511addc39a0af1ad110720f114dcce"
     },
     {
+      "path": "react/src/LocalModelSettings.jsx",
+      "bytes": 17543,
+      "sha256": "cdf08c61fa835b10f91db95f5b5f95131f01468a806bddf94f78d396195f0ff7"
+    },
+    {
       "path": "react/src/main.jsx",
-      "bytes": 394702,
-      "sha256": "ca85a8dce065be4a235b9dd667b58a94bbbc486812067c89c307b10e7464f170"
+      "bytes": 399055,
+      "sha256": "a63a83603ee4c3a490cfe1c9859ce436b4fdee76a094ea3061ffe60b56feca8c"
     },
     {
       "path": "react/src/marketing.css",
-      "bytes": 6219,
-      "sha256": "f84a7aafbfedafea0b09d6c2e547b91cf2e84b716a534f90411173c3bb02ed3f"
+      "bytes": 7501,
+      "sha256": "97c731230aa630944274db139382d18bc6ba234a158b4b284ffefcb9e55df8ab"
     },
     {
       "path": "react/src/MarketingPage.jsx",
@@ -12479,8 +12594,8 @@
     },
     {
       "path": "react/src/mcp-settings.css",
-      "bytes": 8841,
-      "sha256": "541e9af138a898cbfa3b8de0f6bbf348d206b2bcca005cd4f9fbc49b1a905889"
+      "bytes": 9698,
+      "sha256": "9a757f5eec9b171f4798285bd537851bf6945b06da53d468d6dc36398186f9a8"
     },
     {
       "path": "react/src/McpAuthorization.jsx",
@@ -12493,9 +12608,24 @@
       "sha256": "d2f28891740fd1d5dffe7cc959cebc58ded9fc9a5882f11461da1d1856b791ab"
     },
     {
+      "path": "react/src/meeting-audio-meter.mjs",
+      "bytes": 998,
+      "sha256": "b5f5e52832b1bddb0ddba46552fccdd51529b1b69b0dfc6c10b3052b292285c9"
+    },
+    {
       "path": "react/src/meeting-coworker.css",
-      "bytes": 4470,
-      "sha256": "dd4ef47eff3e0a43cf4860e10fc822dff8f009929e95e1a0c97f205176e1dda9"
+      "bytes": 7144,
+      "sha256": "6ff7e17d308240dd3bc86283c29c399afa480794a525e3f51cf9f90c0525dc47"
+    },
+    {
+      "path": "react/src/meeting-modal.css",
+      "bytes": 16204,
+      "sha256": "3f3c13eb27b150c924a62fe1e99d451d2e580d249264dadde2869f64750945fe"
+    },
+    {
+      "path": "react/src/meeting-share.css",
+      "bytes": 3643,
+      "sha256": "30426cb6883d5089f87752d129e414407d939b839857d07454dd3e63ab983716"
     },
     {
       "path": "react/src/meeting-speaker-label.mjs",
@@ -12509,8 +12639,8 @@
     },
     {
       "path": "react/src/MeetingCoworker.jsx",
-      "bytes": 6370,
-      "sha256": "b4c27a76ed71e2757526f59c052a9e635b501430441abd80d440c2dc514d0c8d"
+      "bytes": 6442,
+      "sha256": "af433d3cf7986d7c7232c1ef5c34285e5a93fdf6cd86312f2e4cb006505213ba"
     },
     {
       "path": "react/src/MeetingDetailsButton.jsx",
@@ -12519,18 +12649,33 @@
     },
     {
       "path": "react/src/MeetingHistory.jsx",
-      "bytes": 3479,
-      "sha256": "0ff300d076a3997be53bbe7b5dd7becb371146e62e9467a2cce743d4e0a8595f"
+      "bytes": 3578,
+      "sha256": "e3a9f84924801a4a42335971cd8bf6dcc836370e22a1e4aad3df9e31dbcc115a"
+    },
+    {
+      "path": "react/src/MeetingInsights.jsx",
+      "bytes": 10749,
+      "sha256": "96bca427dcf331c81de7e463408809bb7c9f18b03ec35c5ad327aec81c79a0a7"
+    },
+    {
+      "path": "react/src/MeetingShare.jsx",
+      "bytes": 7287,
+      "sha256": "55f35a27d49ebd625fa2594d55dab38fee27fb62679e743b38983651c86867eb"
+    },
+    {
+      "path": "react/src/MeetingWave.jsx",
+      "bytes": 678,
+      "sha256": "616837666c4f402860bb84b8f091134a9b7798257c8af10533927fb597ad2c72"
     },
     {
       "path": "react/src/MeetingWorkspace.jsx",
-      "bytes": 10514,
-      "sha256": "b5d3f96162925372072957266281135a67868fef605879a36ed0ce512def86c6"
+      "bytes": 14848,
+      "sha256": "489feff8e78846303641d3ca1abdcf7547d20938d8be4efd7b6ca54ca2ac1c34"
     },
     {
       "path": "react/src/memory-settings.css",
-      "bytes": 11358,
-      "sha256": "3a8b6d1df188305ea9c85aff76b56f6745b5fa088779917a9888dacc0f78c88b"
+      "bytes": 11992,
+      "sha256": "8c72caf4656124042d6fb1cb7af0b8195d1713bd9b4013601c31208529258d7a"
     },
     {
       "path": "react/src/MemorySettings.jsx",
@@ -12574,8 +12719,8 @@
     },
     {
       "path": "react/src/RemoteTextEditor.jsx",
-      "bytes": 2383,
-      "sha256": "35568cfa7fecaae515cf18d618960779e7fa3559bd5a935b2f6b85b5134493ba"
+      "bytes": 2487,
+      "sha256": "2059e8b3744fa6ef18dece2a7528b3a8e74600ab27c3dbd50b1fe7e643b73baf"
     },
     {
       "path": "react/src/run-activity.mjs",
@@ -12593,9 +12738,14 @@
       "sha256": "8a938726670e3eada22f8a988e7d8557f75871c48c1811693ccf3a35250e439c"
     },
     {
+      "path": "react/src/session-directories.css",
+      "bytes": 1194,
+      "sha256": "369510ec65e483acce3389f1bb02393e3b52aa296d994705c34205e7e7ed8025"
+    },
+    {
       "path": "react/src/session-statistics.css",
-      "bytes": 1299,
-      "sha256": "bdf1baad12ec8eea78c4fd2b67d2e6fbf1c98252e5e45aa006d68bb63cb32102"
+      "bytes": 1324,
+      "sha256": "1b233cf48f6d703a0951c0b240b98bc251a555cd6fce0895b157b4d456108789"
     },
     {
       "path": "react/src/session-statistics.mjs",
@@ -12604,8 +12754,13 @@
     },
     {
       "path": "react/src/SessionContextPanel.jsx",
-      "bytes": 17163,
-      "sha256": "fbf148131e2c056ae8fe0e678ee472777d50f9cd04290e338483228eac3d7f2a"
+      "bytes": 17412,
+      "sha256": "de78f590fbe5fab1016cb91dded0e381be51fe49bcf633691aed54cae000af23"
+    },
+    {
+      "path": "react/src/SessionDirectories.jsx",
+      "bytes": 4443,
+      "sha256": "fcfa37a378981fff991da3af907426561b07782916a0d2ab5f52c6dc5f595973"
     },
     {
       "path": "react/src/SessionStatistics.jsx",
@@ -12699,8 +12854,8 @@
     },
     {
       "path": "react/src/style.css",
-      "bytes": 222248,
-      "sha256": "ea6e88a2fbce2b8490468fa1775af825bd166e1177a4531417088b44af8d7a16"
+      "bytes": 241639,
+      "sha256": "417a55d25c24c0ae340d6328fe97acff15936076f1972a9f502270bc0aa55d2c"
     },
     {
       "path": "react/src/SubagentPanel.jsx",
@@ -12709,8 +12864,8 @@
     },
     {
       "path": "react/src/subagents.css",
-      "bytes": 14726,
-      "sha256": "9efcf1425fc3e973a4a332aca2e675dad819d4af136b8ee7fec90864f56682e1"
+      "bytes": 14926,
+      "sha256": "8bd64f7f1bfb30b149ad01032de6bab5177be448056da3360ef76d8ae5252fae"
     },
     {
       "path": "react/src/TaskSplitLayout.jsx",
@@ -12754,8 +12909,8 @@
     },
     {
       "path": "react/src/tts.css",
-      "bytes": 5737,
-      "sha256": "5107f323cc3c437a19f0ee2a40ff97132fba49cb010fb09b6bc6a7aee9fc5ac4"
+      "bytes": 6955,
+      "sha256": "c1f3892cb8df3f38a2770b2b437fdb27dd3705f81d223d0e4d7fab08e0e64b84"
     },
     {
       "path": "react/src/TtsSettings.jsx",
@@ -12774,13 +12929,18 @@
     },
     {
       "path": "react/src/use-log-follow.mjs",
-      "bytes": 862,
-      "sha256": "7e8a95d8ce9d578830e3879e47328174d0e123abe22bc442408eb901a73dc670"
+      "bytes": 1575,
+      "sha256": "c748890150b14ba264015ff30d21987e8c589eefe067f9dc94599e7a938309c3"
     },
     {
       "path": "react/src/use-meeting-coworker.mjs",
-      "bytes": 5100,
-      "sha256": "d515e42a59dcc0883d6f7a86d9f2dc14dc0040ed04de1db0b7d02a92ed97d7a0"
+      "bytes": 5790,
+      "sha256": "4cf56d65ce0be5cc68e37eb2eeb2d4442b0e7bd34eaab0ddf1615bf11d18836e"
+    },
+    {
+      "path": "react/src/use-meeting-insights.mjs",
+      "bytes": 4019,
+      "sha256": "43f6dee07806de9ce41378fe0e5426ee277b3aae311ed3f48fcd52f3f4774d68"
     },
     {
       "path": "react/src/use-native-browser-overlay.mjs",
@@ -12794,13 +12954,13 @@
     },
     {
       "path": "react/src/voice-input.css",
-      "bytes": 29183,
-      "sha256": "14e915831457b32119397918d2fb60109eb35976705f020a22a6f85ee1a8a8db"
+      "bytes": 33114,
+      "sha256": "089683c0cddccb9d022cab8343342540e560e4a4b98df761cffa4510188bdc4a"
     },
     {
       "path": "react/src/VoiceInput.jsx",
-      "bytes": 35693,
-      "sha256": "419954ff5bff0241d72cdbdb91a31e653c530b0c6f0466e3063a876e55e1e559"
+      "bytes": 37213,
+      "sha256": "8cc8226b02f2a254fc740adf293babe6c32ae1337977bd819468d02dc1d409b4"
     },
     {
       "path": "react/src/VoiceProfilesSettings.jsx",
@@ -12819,13 +12979,18 @@
     },
     {
       "path": "react/src/workspace-add.css",
-      "bytes": 13713,
-      "sha256": "da402f53038295ec4e811bdf83f31298de3c7f5e31f3958574ed28116722a022"
+      "bytes": 15841,
+      "sha256": "26c2cbc71f2f821e54e112bbed72cabb949b076a42546f4233f3906a038fdc9f"
     },
     {
       "path": "react/src/workspace-remove-confirm.css",
-      "bytes": 82,
-      "sha256": "7fc839d0d338e09e89d7a61247bbb865329043763129dd87f863bba1e2b0028a"
+      "bytes": 108,
+      "sha256": "81259e46690859e44ebcf1af37e021ba3a6f6ff13d63719a51f8a051695d3424"
+    },
+    {
+      "path": "react/src/workspace-tabs.mjs",
+      "bytes": 785,
+      "sha256": "10d5f51fa7b8f3224a80c7e49502cff27b3f48a7c8ab43518bd8e3cb5791cbde"
     },
     {
       "path": "react/src/WorkspaceAddDialog.jsx",
@@ -12838,14 +13003,19 @@
       "sha256": "650e658060765b984dce3b738e8d83a32cf05956ee80d646da09e184a8e70a5b"
     },
     {
+      "path": "react/src/WorkspaceTabs.jsx",
+      "bytes": 3688,
+      "sha256": "3d8e5aaae97af5dd5e5fbb4db793e5de5f6c0a60a39bf1fe8aad6495505d7947"
+    },
+    {
       "path": "README.en.md",
-      "bytes": 11715,
-      "sha256": "43a89accda753bf8a5f3b582842b787c0da955aca1091cc5f31221a6669e2fcb"
+      "bytes": 11632,
+      "sha256": "e7ebfe876da90d2d5499b7a853714ea73a6ee43f21f32d6632d451689afdb7c8"
     },
     {
       "path": "README.md",
-      "bytes": 11226,
-      "sha256": "e3118e8314d4a616f62d7589ba752a4751fdb82a973c25071b1c271f10ab5d13"
+      "bytes": 11167,
+      "sha256": "0de981507680f6ae644907dee4b1ffb891e5240c42e115093c2eea28e7b94baa"
     },
     {
       "path": "scripts/build-genoffice.mjs",
@@ -12884,13 +13054,18 @@
     },
     {
       "path": "scripts/export-client.mjs",
-      "bytes": 14726,
-      "sha256": "d0adfcfa668d70976a352a8627f61d451bd012ae1104e44805e72a68599c62f5"
+      "bytes": 14939,
+      "sha256": "21606fbbd02e9747531a3b6873787e35ff5a6f5eef865f5f167953899923414f"
+    },
+    {
+      "path": "scripts/genoffice-compat.patch",
+      "bytes": 5261,
+      "sha256": "1ddaa6553b065d1f5b993d6a0dc6dc3a229410448fcc2e67c84886a34acd909f"
     },
     {
       "path": "scripts/genoffice-native.mjs",
-      "bytes": 5580,
-      "sha256": "40ea8e38575ff4004f141f75aebe26b2b7434afe6d21823ef3d3c53116d2fc4d"
+      "bytes": 6104,
+      "sha256": "79e243269db9b31b0d57ad70c706d7eae6ce1be8c5bcd4b0959809406e73c873"
     },
     {
       "path": "scripts/package-linux.mjs",
@@ -12931,6 +13106,11 @@
       "path": "scripts/start-electron-dev.mjs",
       "bytes": 6965,
       "sha256": "08c018878bdeb655ec5eb5a87871cdb7d89c5010bae74fad1804353472bbbc15"
+    },
+    {
+      "path": "scripts/sync-polystrata-catalog.py",
+      "bytes": 6796,
+      "sha256": "46f993779f11a534f4b75ccc3b6a5ef6803779025edc33e2bd3d17d94ccb2d67"
     },
     {
       "path": "scripts/terminal-package.mjs",
@@ -12974,8 +13154,8 @@
     },
     {
       "path": "server.mjs",
-      "bytes": 112544,
-      "sha256": "69756c9211d23fe65f8dab8ed412a581e50cc1662320d5e91b4b6e80c0794a02"
+      "bytes": 116320,
+      "sha256": "99e7e35044fea1c3df69af75a7803b91d44203a6d127e0efca07c111edc118e0"
     },
     {
       "path": "shared/coworker-stream.mjs",
@@ -12986,6 +13166,11 @@
       "path": "shared/file-icon-theme.mjs",
       "bytes": 1327,
       "sha256": "853936bb1bfa013a6e6b91d4ecf37bd43a27ed112796e71f23215096a830ed29"
+    },
+    {
+      "path": "shared/local-model-context.mjs",
+      "bytes": 869,
+      "sha256": "ed8c0f9657471fe0f3bcff0349f6528c0997640921df52a3d2a86f9e8590cae6"
     },
     {
       "path": "shared/qwen-tts.cjs",
@@ -13159,8 +13344,8 @@
     },
     {
       "path": "test/export-client.test.mjs",
-      "bytes": 11004,
-      "sha256": "ffe56b4a1686de1c193d70abddd90df3ebe716b9d1db52309175776647c7fe1b"
+      "bytes": 11464,
+      "sha256": "9b9e6f254a7fc4c5a6cc94df616cced017684827563abccc7553f7b2a9e1f858"
     },
     {
       "path": "test/film-canvas-acceptance.test.mjs",
@@ -13179,8 +13364,8 @@
     },
     {
       "path": "test/film-canvas-integration.test.mjs",
-      "bytes": 2069,
-      "sha256": "6eb7c44694af2b4f13f9a0a0b148ba8ccb6c9b9bd0c02e7ba126abee64dcb950"
+      "bytes": 2194,
+      "sha256": "b5bfe72a58d31a84cd16b8274ef0599c1f88f82aa7410e726b9f83f0dda4f3bb"
     },
     {
       "path": "test/film-canvas-merge.test.mjs",
@@ -13318,6 +13503,11 @@
       "sha256": "3252b9a889f922589d18390040f30484de1a12789f0f63620402151ea917321b"
     },
     {
+      "path": "test/genoffice-prepare.test.mjs",
+      "bytes": 8130,
+      "sha256": "e509155e354cf7da4cebb566ec6ebd5bab0e52a8c29f9a44c9a6110581f6f903"
+    },
+    {
       "path": "test/genoffice.test.mjs",
       "bytes": 5845,
       "sha256": "133d5339099e3de3fafafd148383bc2c889e74885811b063b8485edb9e7706b8"
@@ -13333,6 +13523,11 @@
       "sha256": "f106352f5753c393a8b5a3770ffd944370478cad389776c3468983cc48a5aa43"
     },
     {
+      "path": "test/local-models.test.mjs",
+      "bytes": 21524,
+      "sha256": "d66984a1b16de62bea6d9dd4b41b29efe58a90e057ba11ba319e74989a94713e"
+    },
+    {
       "path": "test/lsp.test.mjs",
       "bytes": 11230,
       "sha256": "57d363f6dfd1ef00c0f5a0b3894dcb42f729ee08dc2cb72f79fee457c4b98915"
@@ -13344,8 +13539,8 @@
     },
     {
       "path": "test/mcp-oauth.test.mjs",
-      "bytes": 8222,
-      "sha256": "afa243b8bd04d670790974d8140a22d1536b6014be00e362c090e690241045d0"
+      "bytes": 8270,
+      "sha256": "0a2f89065e3953ac85c2f60bfde847515c48c7fd625f2145cc5596d443c8a41b"
     },
     {
       "path": "test/mcp-settings.test.mjs",
@@ -13354,8 +13549,8 @@
     },
     {
       "path": "test/mcp.test.mjs",
-      "bytes": 6891,
-      "sha256": "7ffcf526a10a612800528298fafa893ba9e64ecc8d850c33a88831353e7c9792"
+      "bytes": 6945,
+      "sha256": "d64397e3d4aeb3fa47e5d1424741bae76c8b4293a7d2e50c12ca4df07f188c97"
     },
     {
       "path": "test/meeting-coworker-http.test.mjs",
@@ -13369,13 +13564,13 @@
     },
     {
       "path": "test/meeting-mini.test.mjs",
-      "bytes": 4286,
-      "sha256": "9bf115cd0eaea0893dce46a1765d59b6f931948873e5ed36ffd0964e3a0d1f3f"
+      "bytes": 5969,
+      "sha256": "2e8d07d161a562676cbbba38c33a74f69c20662f5e1d18a7c16595667e61d01f"
     },
     {
       "path": "test/meeting-workspace.test.mjs",
-      "bytes": 3447,
-      "sha256": "041bf88d8b7880f4c042774ce5ee5493909114f7d8e4ae64ef7a8d32de33bbe7"
+      "bytes": 9368,
+      "sha256": "471aca03200f78b99791c47fa6fa68c6299dbbf6f653b59e5cec52105655e875"
     },
     {
       "path": "test/memory-http.test.mjs",
@@ -13399,8 +13594,8 @@
     },
     {
       "path": "test/pi-adapter.test.mjs",
-      "bytes": 7988,
-      "sha256": "bd17381ec41609edb02c01d47506be28a1f436be396f9fb7b78f586de68635de"
+      "bytes": 8001,
+      "sha256": "07d369912f556dec58231e78dcacb899eaa46e2d08265c89b39dde853ded21c7"
     },
     {
       "path": "test/pi-packages.test.mjs",
@@ -13504,8 +13699,8 @@
     },
     {
       "path": "test/speech.test.mjs",
-      "bytes": 11552,
-      "sha256": "3d9c881c60c92ec0ed7ca9ae2662da024cd6f251f4bac3bbf9dda6435520bbdb"
+      "bytes": 12302,
+      "sha256": "54a28f0a003949e6539a3a6d59adc004b730f722d036fb5034d1a8f7ea1b4a52"
     },
     {
       "path": "test/ssh-clone.test.mjs",
@@ -13514,8 +13709,8 @@
     },
     {
       "path": "test/ssh-connection-store.test.mjs",
-      "bytes": 19934,
-      "sha256": "8be019deaa948cb933b4e8dc45f4f5621152c96b18ada6b369d9b50958ca37ab"
+      "bytes": 19988,
+      "sha256": "2c2f918822114be09dc65d364fa5834cb839295a887ac34e40c2f62497186edc"
     },
     {
       "path": "test/ssh-credentials.test.mjs",
@@ -13579,13 +13774,13 @@
     },
     {
       "path": "test/terminal-agent-http.test.mjs",
-      "bytes": 5585,
-      "sha256": "f39a38ac8c6560a2cef8c0e3708e9f69cc54e896f218e9dae040b0e1e43f281a"
+      "bytes": 5693,
+      "sha256": "867b7c82313608baf9b2021668b2273d400ab91748631e9c783fd0fed4886883"
     },
     {
       "path": "test/terminal-agent.test.mjs",
-      "bytes": 1938,
-      "sha256": "e912bcfc31833cd4936c542e7f44c9a2eda38bd73bfa48f2b9b0fa4bfc3196dd"
+      "bytes": 1982,
+      "sha256": "c5788db9e33cedafba7a4ebd82e5ad430548ab07412d1d7e3246f8c3fdc5e353"
     },
     {
       "path": "test/terminal-assistant.test.mjs",
@@ -13599,8 +13794,8 @@
     },
     {
       "path": "test/terminal-ui.test.mjs",
-      "bytes": 9570,
-      "sha256": "eef3a8b162677d2b7ef78c13749fd44fc267e513000c13d1d840824723ddbfde"
+      "bytes": 9682,
+      "sha256": "46e81b45e8bca6d5d747f7375a881d56c3c48dbc01998e1618dbb7c72e517060"
     },
     {
       "path": "test/tts.test.mjs",

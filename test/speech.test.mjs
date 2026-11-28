@@ -63,6 +63,15 @@ test('recording HTTP lifecycle preserves media, speaker roles, tail speech and r
   const download = await fetch(base + route + '/recording');
   assert.equal(await download.text(), 'native-browser-media');
   assert.equal(download.headers.get('content-type'), 'video/webm');
+  assert.match(download.headers.get('content-disposition'), /inline/);
+  const range = await fetch(base + route + '/recording', { headers: { range: 'bytes=7-13' } });
+  assert.equal(range.status, 206); assert.equal(range.headers.get('content-range'), 'bytes 7-13/20');
+  assert.equal(await range.text(), 'browser');
+  const suffix = await fetch(base + route + '/recording', { headers: { range: 'bytes=-5' } });
+  assert.equal(await suffix.text(), 'media');
+  assert.equal((await fetch(base + route + '/recording', { headers: { range: 'bytes=999-' } })).status, 416);
+  const attachment = await fetch(base + route + '/recording?download=1');
+  assert.match(attachment.headers.get('content-disposition'), /attachment/); await attachment.arrayBuffer();
   const summary = await (await post(route + '/summary')).json(); assert.equal(summary.sessionId, 'summary-session');
   assert.match(summaries[0].prompt, /项目协调员/); assert.match(summaries[0].transcript, /小李（开发负责人）/); assert.match(summaries[0].transcript, /下周五交付/);
   assert.equal(loadMeeting(created.id).summarySessionId, 'summary-session');

@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const CLIENT_FILES = [
-  'scripts/ensure-genoffice.mjs', 'scripts/genoffice-native.mjs',
+  'docs/LOCAL-MODELS.md', 'test/local-models.test.mjs',
+  'scripts/ensure-genoffice.mjs', 'scripts/genoffice-native.mjs', 'scripts/genoffice-compat.patch', 'test/genoffice-prepare.test.mjs',
   'test/fixtures/image-preview-smoke.cjs', 'test/mcp-settings.test.mjs', 'test/mcp-oauth.test.mjs', 'test/mcp-auth-policy.test.mjs', 'scripts/verify-mcp-settings.cjs',
   'docs/GENOFFICE.md', 'scripts/build-genoffice.mjs', 'scripts/verify-genoffice.mjs', 'test/genoffice.test.mjs', 'test/fixtures/genoffice-smoke.cjs',
   'scripts/start-electron-dev.mjs', 'test/electron-icons.test.mjs',
@@ -31,7 +32,7 @@ export const CLIENT_FILES = [
   'test/fixtures/speech-entry-browser-smoke.cjs',
   'test/meeting-coworker.test.mjs', 'test/meeting-coworker-http.test.mjs', 'test/fixtures/meeting-coworker-browser-smoke.cjs',
   'test/tts.test.mjs', 'test/speech-download.test.mjs', 'test/fixtures/tts-browser-smoke.cjs',
-  'shared/ssh-upload.mjs',
+  'shared/ssh-upload.mjs', 'shared/local-model-context.mjs', 'scripts/sync-polystrata-catalog.py',
   'shared/qwen-tts.cjs',
   'shared/coworker-stream.mjs',
   'shared/file-icon-theme.mjs',
@@ -56,7 +57,7 @@ export const CLIENT_FILES = [
 ];
 export const CLIENT_TREES = [
   'core', 'react', 'electron', 'cli',
-  ...['computer-use', 'office', 'ffmpeg', 'local-speech', 'remotion', 'notion', 'build-web-apps',
+  ...['computer-use', 'office', 'ffmpeg', 'local-speech', 'local-models', 'remotion', 'notion', 'build-web-apps',
     'build-web-data-visualization', 'linear', 'google-drive', 'github', 'feishu', 'dingtalk', 'lsp'].map(name => `plugins/${name}`),
 ];
 const CLIENT_SCRIPTS = ['start', 'tui', 'cli', 'build:tui', 'test:tui', 'check', 'test', 'dev:web', 'build:web', 'build:web:legacy', 'build:office', 'verify:office', 'preelectron', 'electron', 'export:client', 'pack:win', 'dist:win', 'dist:win:modern', 'dist:win:legacy', 'dist:win:all', 'verify:win', 'dist:mac', 'dist:linux'];

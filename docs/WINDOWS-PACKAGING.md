@@ -2,7 +2,7 @@
 
 ## 构建
 
-在 Windows x64 上安装 Node.js 22.12 或更新版本，然后在项目根目录执行：
+在 Windows x64 上安装 Node.js 22.12 或更新版本。现代版打包需要先构建 [GenOffice 组件](GENOFFICE.md) 并运行 `npm run verify:office`。依赖和组件就绪后，在项目根目录执行：
 
 ```powershell
 npm ci

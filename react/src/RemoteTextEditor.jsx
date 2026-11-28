@@ -1,3 +1,4 @@
+import { useAppearance } from './Appearance.jsx';
 import React, { useMemo, useRef } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { EditorState } from '@codemirror/state';
@@ -25,10 +26,11 @@ export function languageExtensions(name = '') {
   return [];
 }
 export default function RemoteTextEditor({name, value, onChange, onSave}) {
+  const { preferences } = useAppearance();
   const view = useRef(null), save = useRef(onSave); save.current = onSave;
   const extensions = useMemo(() => [
     ...languageExtensions(name), EditorState.allowMultipleSelections.of(true), drawSelection(), highlightSelectionMatches(),
     keymap.of([{key:'Mod-s',run:()=>{save.current?.();return true;}}, ...searchKeymap]),
   ], [name]);
-  return <div className="remote-text-editor"><div className="remote-editor-tools"><button type="button" onClick={()=>view.current && openSearchPanel(view.current)}>查找 / 替换</button><small>⌘/Ctrl F · Alt/Option 点击添加光标</small></div><CodeMirror className="code-editor" value={value} height="100%" extensions={extensions} onCreateEditor={v=>{view.current=v;}} onChange={onChange} basicSetup={{lineNumbers:true,foldGutter:true,highlightActiveLine:true,searchKeymap:true,highlightSelectionMatches:true,allowMultipleSelections:true}} theme="light"/></div>;
+  return <div className="remote-text-editor"><div className="remote-editor-tools"><button type="button" onClick={()=>view.current && openSearchPanel(view.current)}>查找 / 替换</button><small>⌘/Ctrl F · Alt/Option 点击添加光标</small></div><CodeMirror className="code-editor" value={value} height="100%" extensions={extensions} onCreateEditor={v=>{view.current=v;}} onChange={onChange} basicSetup={{lineNumbers:true,foldGutter:true,highlightActiveLine:true,searchKeymap:true,highlightSelectionMatches:true,allowMultipleSelections:true}} theme={preferences.mode}/></div>;
 }

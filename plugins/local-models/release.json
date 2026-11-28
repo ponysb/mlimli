@@ -1,0 +1,71 @@
+{
+  "repository": "simplexai-labs/PolyStrata",
+  "release": "v0.2.20-poly.4-hotfix",
+  "sourceCommit": "36e654b1b7eb4cb462202445be296ba012c75edf",
+  "engineAssets": [
+    {
+      "name": "strata-poly-linux-x64-cuda13-bae3e65ed2fc6e34.tar.gz",
+      "size": 79142312,
+      "digest": "sha256:950f1da1bd891e98b49b42a04a08724496e1be3f7355fc8cf42648ffa7ef127f",
+      "browser_download_url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.4-hotfix/strata-poly-linux-x64-cuda13-bae3e65ed2fc6e34.tar.gz"
+    },
+    {
+      "name": "strata-poly-macos-arm64-bae3e65ed2fc6e34.tar.gz",
+      "size": 1163048,
+      "digest": "sha256:4f77934be28e04ed45cbdf97dfd23b907f6bbdad87e9f1244e94b674eefde32c",
+      "browser_download_url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.4-hotfix/strata-poly-macos-arm64-bae3e65ed2fc6e34.tar.gz"
+    },
+    {
+      "name": "strata-poly-windows-x64-e760a80a1ebd75f2.zip",
+      "size": 79380205,
+      "digest": "sha256:c4099cc85011fda531853cb4aa2461c7e1596f3d790e1409035b5dd64179acd1",
+      "browser_download_url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.4-hotfix/strata-poly-windows-x64-e760a80a1ebd75f2.zip"
+    }
+  ],
+  "modelSources": {
+    "hy4": {
+      "repository": "strata-engine/Hy4-Flash-Strata",
+      "revision": "995bac227ab7e0d221772be641e2b5954a9fac06"
+    }
+  },
+  "sourceAsset": {
+    "name": "polystrata-36e654b1b7eb4cb462202445be296ba012c75edf.tar.gz",
+    "size": 50360121,
+    "digest": "sha256:c04afe7f98856abcedb7b3ecf3e4a355c28a339b12684367b988ba7972352e63",
+    "browser_download_url": "https://github.com/simplexai-labs/PolyStrata/archive/36e654b1b7eb4cb462202445be296ba012c75edf.tar.gz"
+  },
+  "pythonAssets": [
+    {
+      "platform": "darwin-arm64",
+      "name": "cpython-3.12.15+20261009-aarch64-apple-darwin-install_only.tar.gz",
+      "size": 25165569,
+      "digest": "sha256:83dcb04777c798bd95f3687acf9ae84b09860272ee6bdfb05be8bcf9447f75b8",
+      "browser_download_url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-aarch64-apple-darwin-install_only.tar.gz"
+    },
+    {
+      "platform": "linux-arm64",
+      "name": "cpython-3.12.15+20261009-aarch64-unknown-linux-gnu-install_only.tar.gz",
+      "size": 52321581,
+      "digest": "sha256:b342ccfb577fda349d0237c98b24848234ca767c10f034628a5ff9fc858d662f",
+      "browser_download_url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-aarch64-unknown-linux-gnu-install_only.tar.gz"
+    },
+    {
+      "platform": "linux-x64",
+      "name": "cpython-3.12.15+20261009-x86_64-unknown-linux-gnu-install_only.tar.gz",
+      "size": 66913335,
+      "digest": "sha256:5864001bf969db329fadc2b654c4878c6027d170c6bd77e28f88666260bcaf63",
+      "browser_download_url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-x86_64-unknown-linux-gnu-install_only.tar.gz"
+    },
+    {
+      "platform": "win32-x64",
+      "name": "cpython-3.12.15+20261009-x86_64-pc-windows-msvc-install_only.tar.gz",
+      "size": 46352482,
+      "digest": "sha256:194c8f0d9e0de6f1c4576e5dfa67819a48c764be87608b74b8ad43387a57b93b",
+      "browser_download_url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-x86_64-pc-windows-msvc-install_only.tar.gz"
+    }
+  ],
+  "strataEngine": {
+    "repository": "Niko1221/Strata",
+    "release": "v0.2.21"
+  }
+}

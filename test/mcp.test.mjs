@@ -13,7 +13,7 @@ test('official SDK stdio supports Chinese, pagination and simultaneous discovery
  assert.equal((await mcpCall(cfg,'sdk/echo',{text:'你好'})).content[0].text,'你好');
 });
 test('missing command is a connection diagnostic, not a process crash',async()=>{
- const r=await mcpSearch({mcp:{servers:[{name:'bad',command:'/definitely-not-a-mli-command',timeout:500}]}});assert.equal(r.tools.length,0);assert.match(r.errors[0].message,/ENOENT/);
+ const r=await mcpSearch({mcp:{servers:[{name:'bad',command:'/definitely-not-a-mli-command',timeout:500}]}});assert.equal(r.tools.length,0);assert.match(r.errors[0].message,process.platform==='win32'?/ENOENT|Connection closed/:/ENOENT/);
 });
 test('error status survives the public proxy and requests cancel promptly',async()=>{
  const tool=mcpTool(()=>config());assert.equal((await tool.run({action:'call',name:'sdk/echo',arguments:{fail:true}})).status,'error');

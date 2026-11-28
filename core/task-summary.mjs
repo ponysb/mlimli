@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getWorkspaceRoot } from './paths.mjs';
+import { getWorkspaceRoot, getWorkspaceRoots } from './paths.mjs';
 
 const SKIP = new Set(['.agent', '.git', 'node_modules']);
 const MAX_FILES = 10000;
@@ -29,7 +29,7 @@ function walk(root, dir, output) {
   }
 }
 
-export function workspaceSnapshot() { const output = new Map(); walk(getWorkspaceRoot(), getWorkspaceRoot(), output); return output; }
+export function workspaceSnapshot() { const output = new Map(); for (const directory of getWorkspaceRoots()) walk(getWorkspaceRoot(), directory, output); return output; }
 
 function lineCounts(before = [], after = []) {
   const counts = new Map();

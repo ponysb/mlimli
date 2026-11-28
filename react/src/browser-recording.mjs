@@ -1,10 +1,10 @@
 const workletCode = `
 class SpeechPcm extends AudioWorkletProcessor {
   constructor() {
-    super(); this.phase=0; this.sum=0; this.count=0; this.buffer=[]; this.active=false;
+    super(); this.phase=0; this.sum=0; this.count=0; this.buffer=[]; this.active=false; this.levelSum=0; this.levelCount=0;
     this.port.onmessage=({data})=>{
-      if (data.command==='begin') { this.phase=0; this.sum=0; this.count=0; this.buffer=[]; this.active=true; }
-      else { this.flush(); if (data.command==='pause') this.active=false; }
+      if (data.command==='begin') { this.phase=0; this.sum=0; this.count=0; this.buffer=[]; this.levelSum=0; this.levelCount=0; this.active=true; }
+      else { this.flush(); if (data.command==='pause') this.active=false; this.levelSum=0; this.levelCount=0; }
       this.port.postMessage({ack:data.id});
     };
   }
@@ -12,6 +12,8 @@ class SpeechPcm extends AudioWorkletProcessor {
   process(inputs) {
     const data=inputs[0]?.[0];
     if (this.active && data) for (const sample of data) {
+      this.levelSum+=sample*sample; this.levelCount++;
+      if (this.levelCount>=sampleRate/20) { this.port.postMessage({level:Math.sqrt(this.levelSum/this.levelCount)}); this.levelSum=0; this.levelCount=0; }
       this.sum+=sample; this.count++; this.phase+=16000/sampleRate;
       if (this.phase>=1) { this.phase-=1; this.buffer.push(Math.round(Math.max(-1,Math.min(1,this.sum/this.count))*32767)); this.sum=0; this.count=0; }
       if (this.buffer.length>=4000) this.flush();
@@ -49,8 +51,8 @@ export function requestUserMedia(constraints, timeoutMs = 15000) {
 }
 
 export class BrowserRecording {
-  constructor({ mode, cameraStream, excludeSystemAudio = false, recordMedia = true, onPcm, onMedia, onEnded, onError, onPreview, onInterrupted }) {
-    Object.assign(this, { mode, cameraStream, excludeSystemAudio, recordMedia, onPcm, onMedia, onEnded, onError, onPreview, onInterrupted });
+  constructor({ mode, cameraStream, excludeSystemAudio = false, recordMedia = true, onPcm, onLevel, onMedia, onEnded, onError, onPreview, onInterrupted }) {
+    Object.assign(this, { mode, cameraStream, excludeSystemAudio, recordMedia, onPcm, onLevel, onMedia, onEnded, onError, onPreview, onInterrupted });
     this.streams = []; this.nodes = []; this.stopped = false; this.portTasks = new Map(); this.portSequence = 0;
     if (cameraStream) this.streams.push(cameraStream);
   }
@@ -65,6 +67,7 @@ export class BrowserRecording {
       this.worklet = new AudioWorkletNode(this.context, 'speech-pcm');
       this.worklet.port.onmessage = event => {
         if (event.data instanceof ArrayBuffer) { if (!this.stopped) this.onPcm(event.data); }
+        else if (typeof event.data.level === 'number') { if (!this.stopped && !this.paused) this.onLevel?.(event.data.level); }
         else this.portTasks.get(event.data.ack)?.();
       };
       this.bus.connect(this.worklet);

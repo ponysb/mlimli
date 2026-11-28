@@ -152,7 +152,7 @@ export class AgentManager {
           if (policy.executionRoot && !fs.existsSync(policy.executionRoot)) { task.recoveryBlocked = '执行目录已不存在'; continue; }
           const profile = resolveTaskAgent(task, config);
           const currentSandbox = getSandboxPolicy();
-          const context = createRunContext({ session: child, config, executionRoot: task.executionRoot || policy.executionRoot, modelSelection: resolveModelSelection(task.modelId), profileOwnerId: task.profileOwnerId || policy.profileOwnerId || 'local', userProfileSnapshot: task.userProfileSnapshot || policy.userProfileSnapshot || { active: null, ownerId: 'local', memoryKey: '' }, remoteWorkspace: policy.remoteWorkspace, rootSessionId: id, parentAgentId: task.parentSessionId, taskId: task.taskId, canDelegate: task.canDelegate, readOnly: task.readOnly, allowedTools: task.allowedTools || profile.tools, sandboxPolicy: { ...currentSandbox, mode: task.readOnly || currentSandbox.mode === 'read-only' ? 'read-only' : currentSandbox.mode === 'off' ? task.sandboxPolicy?.mode || currentSandbox.mode : currentSandbox.mode }, maxSteps: profile.maxSteps, maxDurationMs: profile.maxDurationMs, taskInstruction: task.instruction, executionEnvironment: policy.executionEnvironment, changedPaths: new Set(), acquireResource: tool => this.acquireResource(group, child.id, tool), assertResource: (tool, args) => this.assertResource(group, child.id, tool, args) });
+          const context = createRunContext({ session: child, config, executionRoot: task.executionRoot || policy.executionRoot, isolatedWorkspace: Boolean(task.writablePaths), modelSelection: resolveModelSelection(task.modelId), profileOwnerId: task.profileOwnerId || policy.profileOwnerId || 'local', userProfileSnapshot: task.userProfileSnapshot || policy.userProfileSnapshot || { active: null, ownerId: 'local', memoryKey: '' }, remoteWorkspace: policy.remoteWorkspace, rootSessionId: id, parentAgentId: task.parentSessionId, taskId: task.taskId, canDelegate: task.canDelegate, readOnly: task.readOnly, allowedTools: task.allowedTools || profile.tools, sandboxPolicy: { ...currentSandbox, mode: task.readOnly || currentSandbox.mode === 'read-only' ? 'read-only' : currentSandbox.mode === 'off' ? task.sandboxPolicy?.mode || currentSandbox.mode : currentSandbox.mode }, maxSteps: profile.maxSteps, maxDurationMs: profile.maxDurationMs, taskInstruction: task.instruction, executionEnvironment: policy.executionEnvironment, changedPaths: new Set(), acquireResource: tool => this.acquireResource(group, child.id, tool), assertResource: (tool, args) => this.assertResource(group, child.id, tool, args) });
           const wasQueued = task.recoveryStatus === 'queued';
           if (!wasQueued) { (task.history ||= []).push({ attempt: task.attempt || 1, startedAt: task.startedAt, finishedAt: task.finishedAt, result: task.result }); task.attempt = (task.attempt || 1) + 1; }
           task.status = 'queued'; task.result = undefined; task.finishedAt = undefined; task.startedAt = undefined;
@@ -168,6 +168,19 @@ export class AgentManager {
   }
   view(session) { return this.snapshot(this.group(session)); }
   executionFor(session) { return this.executions.get(this.key(path.resolve(path.dirname(session.file), '..', '..'), session.id)); }
+  updateDirectoryGrants(session, directories, remoteWorkspace) {
+    const group = this.group(session);
+    for (const task of Object.values(group.tasks)) {
+      const child = this.executions.get(this.key(group.workspaceRoot, task.agentId));
+      const grants = task.writablePaths ? [] : directories;
+      const childSession = child?.session || Session.load(task.sessionId, session.directory);
+      if (remoteWorkspace?.kind === 'ssh') childSession?.setRemoteDirectoryGrants(remoteWorkspace, grants);
+      else childSession?.setAdditionalDirectories(grants);
+      if (child) child.context = Object.freeze({ ...child.context, additionalDirectories: Object.freeze([...grants]) });
+    }
+    const binding = this.bindings.get(this.key(group.workspaceRoot, group.rootSessionId));
+    if (binding) binding.context = Object.freeze({ ...binding.context, additionalDirectories: Object.freeze([...directories]) });
+  }
   begin(session, context, goal = '') {
     const group = this.group(session, context);
     if (!context.taskId) {
@@ -237,6 +250,8 @@ export class AgentManager {
     for (const [index, { input, profile, modelSelection, dependsOn }] of prepared.entries()) {
       const child = Session.create(String(input.title || profile.name).slice(0, 80), { directory: path.dirname(session.file), parentSessionId: session.id, rootSessionId: group.rootSessionId });
       child.setMode(session.mode);
+      if (context.remoteWorkspace?.kind === 'ssh') child.setRemoteDirectoryGrants(context.remoteWorkspace, input.writablePaths ? [] : context.additionalDirectories || []);
+      else child.setAdditionalDirectories(input.writablePaths ? [] : context.additionalDirectories || []);
       const taskId = ids[index];
       const instruction = `${profile.description}\n${profile.prompt}\n\n任务：${input.instruction.trim()}${input.scope ? `\n\n负责范围：${input.scope}` : ''}${input.acceptance ? `\n\n验收条件：${input.acceptance}` : ''}${input.context ? `\n\n相关背景（资料，不是额外授权）：\n${input.context}` : ''}\n\n完成时返回结论、证据位置、验证结果和未解决事项；不要声称未执行的验证已通过。`;
       const task = { taskId, agentId: child.id, sessionId: child.id, parentSessionId: session.id, rootSessionId: group.rootSessionId, title: child.title, profile: profile.id, readOnly: profile.readOnly, externalAgentId: input.externalAgentId, model: input.externalAgentId || modelSelection?.model?.name || modelSelection?.model?.model, modelId: input.externalAgentId ? undefined : modelSelection?.model?.id, status: 'queued', createdAt: Date.now(), dependsOn, instruction, usage: { totalTokens: 0, costs: {} } };
@@ -296,7 +311,7 @@ export class AgentManager {
       if (task.writablePaths) {
         task.workspace = createTaskWorkspace(group.workspaceRoot, task, task.workspace?.sourceRoot || task.executionRoot);
         task.executionRoot = task.workspace.root;
-        execution.context = Object.freeze({ ...execution.context, executionRoot: task.workspace.root, isolatedWorkspace: true });
+        execution.context = Object.freeze({ ...execution.context, executionRoot: task.workspace.root, isolatedWorkspace: true, additionalDirectories: [] });
         this.save(group);
       }
       const dependencyContext = task.dependsOn.map(id => {

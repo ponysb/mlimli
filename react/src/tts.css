@@ -1,60 +1,60 @@
 .tts-control { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.tts-play { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 28px; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted, #69756e); font-size: 11px; cursor: pointer; }
-.tts-play:hover, .tts-play.active { color: var(--blue, #217346); background: #edf5ef; border-color: #d6e8db; }
+.tts-play { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 28px; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted, var(--appearance-muted, #69756e)); font-size: 11px; cursor: pointer; }
+.tts-play:hover, .tts-play.active { color: var(--blue, var(--appearance-accent-text, #217346)); background: var(--appearance-raised, #edf5ef); border-color: var(--appearance-border, #d6e8db); }
 .tts-play:disabled { opacity: .5; cursor: default; }
 .tts-play:focus-visible { outline: 2px solid #217346; outline-offset: 2px; }
-.tts-error { color: #a43c36; font-size: 11px; max-width: 480px; overflow-wrap: anywhere; }
+.tts-error { color: var(--appearance-danger-text, #a43c36); font-size: 11px; max-width: 480px; overflow-wrap: anywhere; }
 .message-header > .tts-control { margin-left: 4px; }
 .tts-settings { margin-top: 20px; }
 .tts-settings > .section-head { margin-bottom: 18px; }
 .tts-settings .section-head h2 { display: flex; align-items: center; gap: 8px; }
-.tts-settings .section-head p, .tts-model-row p, .tts-note, .tts-settings details p { color: var(--muted, #69756e); font-size: 12px; line-height: 1.7; }
-.tts-badge { font-size: 11px; white-space: nowrap; color: #217346; padding: 4px 8px; background: #edf5ef; border-radius: 5px; }
-.tts-module { margin-top: 14px; padding: 16px; border: 1px solid var(--line, #e5e9e6); border-radius: 10px; background: #fff; }
+.tts-settings .section-head p, .tts-model-row p, .tts-note, .tts-settings details p { color: var(--muted, var(--appearance-muted, #69756e)); font-size: 12px; line-height: 1.7; }
+.tts-badge { font-size: 11px; white-space: nowrap; color: var(--appearance-accent-text, #217346); padding: 4px 8px; background: var(--appearance-raised, #edf5ef); border-radius: 5px; }
+.tts-module { margin-top: 14px; padding: 16px; border: 1px solid var(--line, var(--appearance-border, #e5e9e6)); border-radius: 10px; background: var(--appearance-surface, #fff); }
 .tts-source-module { margin-top: 0; }
 .tts-module-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.tts-module-heading h3 { margin: 0; color: var(--ink, #29352d); font-size: 13px; font-weight: 650; }
+.tts-module-heading h3 { margin: 0; color: var(--ink, var(--appearance-text, #29352d)); font-size: 13px; font-weight: 650; }
 .tts-model-module { padding: 0; overflow: hidden; }
 .tts-model-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px; }
 .tts-model-row strong { font-size: 13px; }
 .tts-model-title { min-width: 0; }
-.tts-model-title strong span { color: var(--muted, #69756e); font-weight: 500; }
-.tts-model-details { margin-top: 5px; color: var(--muted, #69756e); font-size: 11px; }
+.tts-model-title strong span { color: var(--muted, var(--appearance-muted, #69756e)); font-weight: 500; }
+.tts-model-details { margin-top: 5px; color: var(--muted, var(--appearance-muted, #69756e)); font-size: 11px; }
 .tts-model-details summary { width: fit-content; cursor: pointer; }
 .tts-model-details p { max-width: 620px; }
 .tts-model-row p { margin: 5px 0 0; }
 .tts-model-row > button { flex-shrink: 0; }
 .tts-preferences { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.tts-preferences label { display: grid; gap: 6px; color: var(--muted, #69756e); font-size: 12px; }
-.tts-preferences label > span { color: var(--muted, #69756e); }
-.tts-preferences select { min-height: 34px; border: 1px solid var(--line, #e5e9e6); border-radius: 6px; padding: 5px 10px; background: white; color: var(--ink, #29352d); font-size: 12px; }
+.tts-preferences label { display: grid; gap: 6px; color: var(--muted, var(--appearance-muted, #69756e)); font-size: 12px; }
+.tts-preferences label > span { color: var(--muted, var(--appearance-muted, #69756e)); }
+.tts-preferences select { min-height: 34px; border: 1px solid var(--line, var(--appearance-border, #e5e9e6)); border-radius: 6px; padding: 5px 10px; background: var(--appearance-surface, white); color: var(--ink, var(--appearance-text, #29352d)); font-size: 12px; }
 .tts-preferences .tts-play { min-height: 34px; }
-.tts-install { display: grid; gap: 8px; padding: 14px 16px 16px; border-top: 1px solid var(--line, #e5e9e6); background: #fbfcfb; font-size: 12px; color: var(--muted, #69756e); }
-.tts-install progress { width: 100%; accent-color: #217346; }
+.tts-install { display: grid; gap: 8px; padding: 14px 16px 16px; border-top: 1px solid var(--line, var(--appearance-border, #e5e9e6)); background: var(--appearance-surface, #fbfcfb); font-size: 12px; color: var(--muted, var(--appearance-muted, #69756e)); }
+.tts-install progress { width: 100%; accent-color: var(--appearance-accent-text, #217346); }
 .tts-install-copy { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.tts-install-copy b { color: var(--ink, #29352d); font-size: 12px; }
-.tts-cancel { justify-self: start; min-height: 28px; padding: 4px 10px; border: 1px solid #e0b8b5; border-radius: 6px; background: #fff; color: #a43c36; font-size: 11px; cursor: pointer; }
-.tts-cancel:hover:not(:disabled) { background: #fff5f4; }
-.tts-install-start, .tts-installed-state { display: flex; align-items: center; gap: 10px; padding: 14px 16px 16px; border-top: 1px solid var(--line, #e5e9e6); color: var(--muted, #69756e); font-size: 11px; }
+.tts-install-copy b { color: var(--ink, var(--appearance-text, #29352d)); font-size: 12px; }
+.tts-cancel { justify-self: start; min-height: 28px; padding: 4px 10px; border: 1px solid var(--appearance-border, #e0b8b5); border-radius: 6px; background: var(--appearance-surface, #fff); color: var(--appearance-danger-text, #a43c36); font-size: 11px; cursor: pointer; }
+.tts-cancel:hover:not(:disabled) { background: var(--appearance-surface, #fff5f4); }
+.tts-install-start, .tts-installed-state { display: flex; align-items: center; gap: 10px; padding: 14px 16px 16px; border-top: 1px solid var(--line, var(--appearance-border, #e5e9e6)); color: var(--muted, var(--appearance-muted, #69756e)); font-size: 11px; }
 .tts-install-start .primary-action { min-height: 32px; padding: 6px 11px; }
-.tts-installed-state { color: #217346; }
-.tts-performance-note { margin: 0; padding: 0 16px 14px; color: #9a5b24; font-size: 11px; line-height: 1.6; }
-.tts-settings details { font-size: 12px; color: var(--muted, #69756e); }
+.tts-installed-state { color: var(--appearance-accent-text, #217346); }
+.tts-performance-note { margin: 0; padding: 0 16px 14px; color: var(--appearance-warning-text, #9a5b24); font-size: 11px; line-height: 1.6; }
+.tts-settings details { font-size: 12px; color: var(--muted, var(--appearance-muted, #69756e)); }
 .tts-model-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
 .tts-model-actions button { white-space: nowrap; }
-.tts-api-config, .tts-hardware { margin: 12px 0; padding: 12px; border: 1px solid var(--line, #e5e9e6); border-radius: 8px; font-size: 12px; line-height: 1.6; }
+.tts-api-config, .tts-hardware { margin: 12px 0; padding: 12px; border: 1px solid var(--line, var(--appearance-border, #e5e9e6)); border-radius: 8px; font-size: 12px; line-height: 1.6; }
 .tts-online-module .tts-api-config { margin: 0; padding: 0; border: 0; }
 .tts-online-module .tts-preferences .secondary-action { min-height: 32px; padding: 6px 10px; white-space: nowrap; }
 .tts-api-config p, .tts-hardware p { margin: 2px 0 6px; }
-.tts-preferences input { min-height: 34px; max-width: 100%; border: 1px solid var(--line, #e5e9e6); border-radius: 6px; padding: 5px 10px; font: inherit; }
-.tts-hardware { display: flex; align-items: flex-start; gap: 8px; margin: 0; border: 0; border-top: 1px solid var(--line, #e5e9e6); border-radius: 0; padding: 12px 16px; }
-.tts-hardware.is-ready { color: #217346; background: #f5faf6; }
-.tts-hardware.is-blocked { color: #9a5b24; background: #fffaf4; }
+.tts-preferences input { min-height: 34px; max-width: 100%; border: 1px solid var(--line, var(--appearance-border, #e5e9e6)); border-radius: 6px; padding: 5px 10px; font: inherit; }
+.tts-hardware { display: flex; align-items: flex-start; gap: 8px; margin: 0; border: 0; border-top: 1px solid var(--line, var(--appearance-border, #e5e9e6)); border-radius: 0; padding: 12px 16px; }
+.tts-hardware.is-ready { color: var(--appearance-accent-text, #217346); background: var(--appearance-surface, #f5faf6); }
+.tts-hardware.is-blocked { color: var(--appearance-warning-text, #9a5b24); background: var(--appearance-surface, #fffaf4); }
 .tts-hardware p { margin: 0; }
-.tts-hardware small { margin-left: 4px; color: var(--muted,#69756e); }
-.tts-text-action { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 7px; border: 0; background: transparent; color: var(--muted,#69756e); font-size: 11px; cursor: pointer; }
-.tts-text-action:hover:not(:disabled) { color: #217346; background: #f2f7f3; border-radius: 5px; }
-.tts-text-action.tts-delete { color: #a43c36; }
-.tts-text-action.tts-delete:hover:not(:disabled) { background: #fff5f4; }
+.tts-hardware small { margin-left: 4px; color: var(--muted,var(--appearance-muted, #69756e)); }
+.tts-text-action { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 7px; border: 0; background: transparent; color: var(--muted,var(--appearance-muted, #69756e)); font-size: 11px; cursor: pointer; }
+.tts-text-action:hover:not(:disabled) { color: var(--appearance-accent-text, #217346); background: var(--appearance-raised, #f2f7f3); border-radius: 5px; }
+.tts-text-action.tts-delete { color: var(--appearance-danger-text, #a43c36); }
+.tts-text-action.tts-delete:hover:not(:disabled) { background: var(--appearance-surface, #fff5f4); }
 .tts-text-action:disabled, .tts-cancel:disabled { opacity: .5; cursor: not-allowed; }
 @media(max-width: 600px) { .tts-model-row { align-items: start; flex-direction: column; } .tts-model-actions { align-self: stretch; } .tts-preferences label:first-child { flex: 1; min-width: 190px; } .tts-install-start { align-items: flex-start; flex-direction: column; } }

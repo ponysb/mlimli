@@ -1,7 +1,7 @@
 import { normalizeRunLimit } from './run-control.mjs';
 
-const READ = ['read_file', 'read_attachment', 'read_tool_output', 'find', 'grep', 'read_skill', 'list_memories', 'read_memory', 'search_memories', 'search_history', 'agent_send', 'agent_inspect'];
-export const swarmCapabilities = Object.freeze({ read: READ, web: ['web_fetch'], command: ['bash'], write: ['write_file', 'edit_file'] });
+const READ = ['read_file', 'read_attachment', 'read_tool_output', 'find', 'grep', 'read_skill', 'list_memories', 'read_memory', 'search_memories', 'search_history', 'list_credentials', 'read_credential', 'list_credential_scripts', 'agent_send', 'agent_inspect'];
+export const swarmCapabilities = Object.freeze({ read: READ, web: ['web_fetch'], command: ['bash', 'run_with_credentials', 'run_credential_script'], write: ['write_file', 'edit_file', 'save_credential_script'] });
 // Compatibility for saved tasks; new tasks declare their own responsibilities and capabilities.
 const LEGACY = { explorer: ['read', 'command'], researcher: ['read', 'web'], reviewer: ['read', 'command'], worker: ['read', 'write'] };
 

@@ -38,7 +38,7 @@ test('resource negative globs exclude files and directory descendants',t=>{
  const root=fixture(t,'export default pi=>{}',{pi:{extensions:['extensions','!extensions/legacy/**','!extensions/skip.ts']}});
  fs.mkdirSync(path.join(root,'extensions','legacy'),{recursive:true});
  for(const file of ['keep.ts','skip.ts','legacy/index.ts'])fs.writeFileSync(path.join(root,'extensions',file),'export default pi=>{}');
- assert.deepEqual(discoverPiPackage(root).extensions.map(file=>path.relative(root,file)),['extensions/keep.ts']);
+ assert.deepEqual(discoverPiPackage(root).extensions.map(file=>path.relative(root,file)),[path.join('extensions','keep.ts')]);
 });
 test('pi.events connects packages and unload removes only the owning listeners',async t=>{
  const a=fixture(t,`export default pi=>{let count=0;pi.events.on('compat:shared',()=>count++);pi.registerTool({name:'receiver',execute:async()=>({content:[{type:'text',text:String(count)}]})})}`);

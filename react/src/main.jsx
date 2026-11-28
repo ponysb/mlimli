@@ -1,3 +1,6 @@
+import SessionDirectories from './SessionDirectories.jsx';
+import LocalModelSettings from './LocalModelSettings.jsx';
+import AppearanceSettings, { AppearanceProvider, ThemeToggle } from './Appearance.jsx';
 import FileThemeIcon from './FileThemeIcon.jsx';
 import RemoteTextEditor from './RemoteTextEditor.jsx';
 import TypesettingPreview from './TypesettingPreview.jsx';
@@ -63,6 +66,7 @@ import {
   Images,
   LayoutDashboard,
   LayoutGrid,
+  KeyRound,
   Library,
   ListTree,
   LoaderCircle,
@@ -129,6 +133,8 @@ import ChannelPage from "./ChannelPage.jsx";
 import SandboxSettings from "./SandboxSettings.jsx";
 import AppCenter from "./AppCenter.jsx";
 import BrowserWorkspace from "./BrowserWorkspace.jsx";
+import WorkspaceTabs from "./WorkspaceTabs.jsx";
+import { reconcileTabOrder, tabAfterClose, workspaceTabId } from "./workspace-tabs.mjs";
 import ComposerInput from "./ComposerInput.jsx";
 import ComposerReferences from "./ComposerReferences.jsx";
 import WorkspaceRemoveButton from "./WorkspaceRemoveButton.jsx";
@@ -141,6 +147,7 @@ import ReasoningSettings from "./ReasoningSettings.jsx";
 import MemorySettings from "./MemorySettings.jsx";
 import AcpSettings from "./AcpSettings.jsx";
 import McpSettings from "./McpSettings.jsx";
+import CredentialVaultSettings from "./CredentialVaultSettings.jsx";
 import TaskSplitLayout from "./TaskSplitLayout.jsx";
 import PreviewAnnotations, { AnnotationSurface } from "./PreviewAnnotations.jsx";
 import AnnotatedHtml from './AnnotatedHtml.jsx';
@@ -249,6 +256,9 @@ function App() {
   const [browserTabs, setBrowserTabs] = useState([]);
   const [workspaceTabs, setWorkspaceTabs] = useState([]);
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState('conversation');
+  const tabOrder = useRef([]);
+  const tabSnapshot = useRef(null);
+  const closingTabs = useRef(new Set());
   const [settingsTarget, setSettingsTarget] = useState(null);
   const [meetingRequest, setMeetingRequest] = useState(null);
   const [attachmentLoading, setAttachmentLoading] = useState(0);
@@ -431,7 +441,7 @@ function App() {
       });
       setRunning(Boolean(listed?.running));
     }
-    if (!preserveScroll) setView("task");
+    if (!preserveScroll) { setActiveWorkspaceTab('conversation'); setView("task"); }
     if (window.innerWidth <= 800) setSidebarOpen(false);
     try {
       const data = await api(
@@ -760,6 +770,8 @@ function App() {
     if (e.type === "app_login_required") {
       setAppRequest(e);
       closePreview();
+      setAppTabOpen(true);
+      setActiveWorkspaceTab('app-center');
       setView("app-center");
       return;
     }
@@ -775,6 +787,8 @@ function App() {
           setAppCatalog(data);
           if (data.pending?.[0]) {
             setAppRequest(data.pending[0]);
+            setAppTabOpen(true);
+            setActiveWorkspaceTab('app-center');
             setView("app-center");
           }
         })
@@ -1061,6 +1075,9 @@ function App() {
     }
   }
   function openWorkbench() {
+    if (view === 'film-canvas' && currentId.current && activeWorkspace) {
+      try { localStorage.setItem(`mli-film-session:${activeWorkspace.id || activeWorkspace.path || 'default'}`, currentId.current); } catch {}
+    }
     sessionRequest.current += 1;
     sessionAbort.current?.abort();
     currentId.current = null;
@@ -1073,6 +1090,7 @@ function App() {
     setPendingMode(savedPermissionMode());
     setPreviewOpen(false);
     setPreviewMedia(null);
+    setActiveWorkspaceTab('conversation');
     setView("workbench");
   }
   async function resolveUiRequest(value) {
@@ -1305,6 +1323,29 @@ function App() {
       return false;
     }
   }
+  const canvasSessionKey = () => `mli-film-session:${activeWorkspace?.id || activeWorkspace?.path || 'default'}`;
+  async function openFilmCanvas(sourceTabId) {
+    closePreview();
+    // A canvas is one workspace surface, so all entry points reuse its tab.
+    const existing = browserTabs.find(tab => tab.kind === 'film-canvas');
+    const id = existing?.id || sourceTabId || `canvas-${crypto.randomUUID()}`;
+    setBrowserTabs(tabs => tabs.some(tab => tab.id === id)
+      ? tabs.map(tab => tab.id === id ? { ...tab, kind: 'film-canvas', title: 'AI 画布', url: '' } : tab)
+      : [...tabs, { id, kind: 'film-canvas', title: 'AI 画布', url: '' }]);
+    setActiveWorkspaceTab(id);
+    setView('film-canvas');
+    const remembered = localStorage.getItem(canvasSessionKey());
+    const fallback = (workspaceSessions[activeWorkspace?.id] || (activeWorkspace?.active ? sessions : []))[0]?.id;
+    const targetId = remembered || fallback;
+    if (targetId && targetId !== currentId.current) {
+      try { await loadSession(targetId, { preserveScroll: true }); } catch {}
+    }
+  }
+  async function sendFromCanvas(...args) {
+    const result = await send(...args);
+    if (result && currentId.current) localStorage.setItem(canvasSessionKey(), currentId.current);
+    return result;
+  }
   async function showCapabilityGuide() {
     if (!activeWorkspace || running) return;
     window.dispatchEvent(new CustomEvent("mli:capability-guide-status", { detail: { status: "loading" } }));
@@ -1469,12 +1510,36 @@ function App() {
     setActiveWorkspaceTab(id);
     setView('file');
   }
+  function selectWorkspaceTab(id) {
+    const snapshot = tabSnapshot.current;
+    const tab = snapshot?.tabs.find(item => item.id === id);
+    if (!tab) return;
+    setActiveWorkspaceTab(id);
+    if (tab.type === 'file') setSelectedFile(tab.file || null);
+    setView(snapshot.terminalOwner?.id === id ? 'terminal' : tab.view);
+  }
   async function closeWorkspaceTab(id) {
-    const tab = workspaceTabs.find(item => item.id === id);
-    if (tab?.dirty && !(await confirmAction(`“${tab.file?.name || '文件'}”有未保存修改，关闭并放弃修改吗？`, { confirmLabel: '放弃修改并关闭' }))) return;
-    if (terminalTabOwner?.id === id) closeTerminal();
-    setWorkspaceTabs(tabs => tabs.filter(tab => tab.id !== id));
-    if (activeWorkspaceTab === id) { setActiveWorkspaceTab('conversation'); setView(current ? 'task' : 'workbench'); }
+    if (id === 'conversation' || closingTabs.current.has(id)) return;
+    closingTabs.current.add(id);
+    try {
+      let snapshot = tabSnapshot.current;
+      const tab = snapshot?.tabs.find(item => item.id === id);
+      if (!tab) return;
+      if (tab.dirty && !(await confirmAction(`“${tab.file?.name || '文件'}”有未保存修改，关闭并放弃修改吗？`, { confirmLabel: '放弃修改并关闭' }))) return;
+      // Confirmation can remain open while the user navigates. Use the latest selection.
+      snapshot = tabSnapshot.current;
+      if (!snapshot.tabs.some(item => item.id === id)) return;
+      const next = tabAfterClose(snapshot.tabs.map(item => item.id), snapshot.activeId, id);
+      if (snapshot.terminalOwner?.id === id) closeTerminal({ restore: false });
+      if (snapshot.activeId === id) selectWorkspaceTab(next);
+      if (tab.type === 'app-center') setAppTabOpen(false);
+      else if (tab.type === 'file') setWorkspaceTabs(tabs => tabs.filter(item => item.id !== id));
+      else {
+        setBrowserTabs(tabs => tabs.filter(item => item.id !== id));
+        // Release native resources after updating the UI; bridge latency must not steal focus.
+        try { await window.desktop?.closeBrowserTab?.(id); } catch {}
+      }
+    } finally { closingTabs.current.delete(id); }
   }
   function newBrowserTab() {
     const id = `browser-${crypto.randomUUID()}`;
@@ -1485,24 +1550,20 @@ function App() {
   function openSavedApp(appId) {
     setAppRequest({ appId, requestId: `manual-${Date.now()}` });
     setAppTabOpen(true);
+    setActiveWorkspaceTab('app-center');
     setView('app-center');
   }
   function updateBrowserTab(id, state) {
     setBrowserTabs(tabs => tabs.map(tab => tab.id === id ? { ...tab, url: state.url || tab.url, title: state.title || tab.title } : tab));
-  }
-  async function closeBrowserTab(id) {
-    if (terminalTabOwner?.id === id) closeTerminal();
-    await window.desktop?.closeBrowserTab?.(id).catch(() => {});
-    setBrowserTabs(tabs => tabs.filter(tab => tab.id !== id));
-    if (activeWorkspaceTab === id) { setActiveWorkspaceTab('conversation'); setView(current ? 'task' : 'workbench'); }
   }
   function closePreview() {
     setPreviewOpen(false);
     setPreviewMedia(null);
   }
   function openTerminal() {
-    if (view !== 'terminal') terminalReturnView.current = { view, activeWorkspaceTab };
-    if (view !== 'terminal') setTerminalTabOwner({ view, id: activeWorkspaceTab });
+    const id = workspaceTabId(view, activeWorkspaceTab, terminalTabOwner) || 'conversation';
+    if (view !== 'terminal') terminalReturnView.current = { view, activeWorkspaceTab: id };
+    if (view !== 'terminal') setTerminalTabOwner({ view, id });
     setView("terminal");
     if (window.innerWidth <= 800) setSidebarOpen(false);
   }
@@ -1697,7 +1758,7 @@ function App() {
     if (pane?.terminal?.terminalId) post(`/api/terminal/${pane.terminal.terminalId}/stop`).catch(() => {});
     setTerminalPanes(panes => panes.length <= 1 ? panes : panes.filter(item => item.id !== paneId));
   }
-  function closeTerminal() {
+  function closeTerminal({ restore = true } = {}) {
     setTerminalTabOwner(null);
     for (const pane of terminalPanes) {
       if (pane.launching && !pane.terminal?.terminalId) terminalCloseRequested.current.add(pane.id);
@@ -1705,9 +1766,12 @@ function App() {
     }
     terminalPaneByRun.current.clear(); terminalEventQueue.current.clear();
     setTerminalPanes([{ id: `terminal-${++terminalPaneSequence.current}`, terminal: null, launching: false }]);
+    if (!restore) return;
     const destination = terminalReturnView.current;
-    setActiveWorkspaceTab(destination.activeWorkspaceTab || 'conversation');
-    setView(destination.view === 'terminal' || destination.view === 'file' && !selectedFile ? (current ? 'task' : 'workbench') : destination.view);
+    const target = tabSnapshot.current?.tabs.find(tab => tab.id === destination.activeWorkspaceTab);
+    setActiveWorkspaceTab(target?.id || 'conversation');
+    if (target?.type === 'file') setSelectedFile(target.file || null);
+    setView(target?.view || (current ? 'task' : 'workbench'));
   }
   function openAsset(asset) {
     setSelectedAsset(asset);
@@ -2004,6 +2068,7 @@ function App() {
       info={info}
       workspace={activeWorkspace}
       onWorkspace={changeWorkspaceFromComposer}
+      onDirectoriesSaved={() => current && loadSession(current.id, { preserveScroll: true })}
       onMode={setMode}
       onModelsChanged={reloadConfiguration}
       onAgents={() => setAgentWorkspaceOpen(true)}
@@ -2119,6 +2184,16 @@ function App() {
         onOpenMedia={openMediaPreview}
       />
     ) : null;
+  const selectedWorkspaceTabId = workspaceTabId(view, activeWorkspaceTab, terminalTabOwner);
+  const workspaceTabItems = [
+    { id: 'conversation', view: current ? 'task' : 'workbench', label: current?.title || '会话', icon: <MessageSquare size={14}/> },
+    ...(appTabOpen ? [{ id: 'app-center', type: 'app-center', view: 'app-center', label: '应用台', icon: <Globe size={14}/>, closable: true }] : []),
+    ...browserTabs.map(tab => ({ ...tab, type: 'browser', view: tab.kind === 'film-canvas' ? 'film-canvas' : 'browser', label: tab.title || '新标签页', icon: tab.kind === 'film-canvas' ? <Film size={14}/> : <Globe size={14}/>, closable: true })),
+    ...workspaceTabs.map(tab => ({ ...tab, type: 'file', view: 'file', label: `${tab.file?.name || tab.media?.name || '预览'}${tab.dirty ? ' *' : ''}`, title: tab.file?.path || tab.media?.name, icon: <File size={14}/>, closable: true })),
+  ];
+  tabOrder.current = reconcileTabOrder(tabOrder.current, workspaceTabItems.map(tab => tab.id));
+  const orderedWorkspaceTabs = tabOrder.current.map(id => workspaceTabItems.find(tab => tab.id === id)).map(tab => terminalTabOwner?.id === tab.id ? { ...tab, label: '终端', icon: <SquareTerminal size={14}/> } : tab);
+  tabSnapshot.current = { tabs: orderedWorkspaceTabs, activeId: selectedWorkspaceTabId, terminalOwner: terminalTabOwner };
   if (rightPanel) lastRightPanel.current = rightPanel;
   const contextPanelAvailable =
     taskSession && ["task", "workbench"].includes(view);
@@ -2143,8 +2218,10 @@ function App() {
         view={view}
         onView={(next) => {
           if (next === "workbench") openWorkbench();
+          else if (next === "film-canvas") openFilmCanvas();
           else {
             closePreview();
+            if (next === 'app-center') { setAppTabOpen(true); setActiveWorkspaceTab('app-center'); }
             setView(next);
           }
           if (window.innerWidth <= 800) setSidebarOpen(false);
@@ -2219,20 +2296,7 @@ function App() {
           <div className="tabbed-workspace">
             <header className="workspace-tabbar">
               <button className="workspace-sidebar-toggle" aria-label={sidebarOpen ? '收起项目侧栏' : '展开项目侧栏'} title={sidebarOpen ? '收起项目侧栏' : '展开项目侧栏'} onClick={() => setSidebarOpen(value => !value)}><Menu size={17}/></button>
-              <div className="workspace-tabs" role="tablist" aria-label="工作区标签页">
-                <button role="tab" title={terminalTabOwner && ['task', 'workbench'].includes(terminalTabOwner.view) ? '终端' : current?.title || '会话'} aria-selected={["task", "workbench"].includes(view) || view === 'terminal' && ['task', 'workbench'].includes(terminalTabOwner?.view)} onClick={() => { setActiveWorkspaceTab('conversation'); setView(terminalTabOwner && ['task', 'workbench'].includes(terminalTabOwner.view) ? 'terminal' : current ? 'task' : 'workbench'); }}>{terminalTabOwner && ['task', 'workbench'].includes(terminalTabOwner.view) ? <SquareTerminal size={14}/> : <MessageSquare size={14}/>}<span>{terminalTabOwner && ['task', 'workbench'].includes(terminalTabOwner.view) ? '终端' : current?.title || '会话'}</span></button>
-                {appTabOpen && <div className={`workspace-file-tab ${view === 'app-center' || view === 'terminal' && terminalTabOwner?.view === 'app-center' ? 'active' : ''}`}><button role="tab" aria-selected={view === 'app-center' || view === 'terminal' && terminalTabOwner?.view === 'app-center'} onClick={() => setView(terminalTabOwner?.view === 'app-center' ? 'terminal' : 'app-center')}>{terminalTabOwner?.view === 'app-center' ? <SquareTerminal size={14}/> : <Globe size={14}/>}{terminalTabOwner?.view === 'app-center' ? '终端' : '应用台'}</button><button className="workspace-tab-close" aria-label="关闭应用台标签页" title="关闭标签页" onClick={() => { if (terminalTabOwner?.view === 'app-center') closeTerminal(); setAppTabOpen(false); if (view === 'app-center' || view === 'terminal' && terminalTabOwner?.view === 'app-center') setView(current ? 'task' : 'workbench'); }}><X size={12}/></button></div>}
-                {browserTabs.map(tab => <div className={`workspace-file-tab ${((tab.kind === 'film-canvas' ? view === 'film-canvas' : view === 'browser') || view === 'terminal' && terminalTabOwner?.id === tab.id) && activeWorkspaceTab === tab.id ? 'active' : ''}`} key={tab.id}>
-                  <button role="tab" aria-selected={((tab.kind === 'film-canvas' ? view === 'film-canvas' : view === 'browser') || view === 'terminal' && terminalTabOwner?.id === tab.id) && activeWorkspaceTab === tab.id} title={tab.title} onClick={() => { setActiveWorkspaceTab(tab.id); setView(terminalTabOwner?.id === tab.id ? 'terminal' : tab.kind === 'film-canvas' ? 'film-canvas' : 'browser'); }}>{terminalTabOwner?.id === tab.id ? <SquareTerminal size={14}/> : tab.kind === 'film-canvas' ? <Film size={14}/> : <Globe size={14}/>}<span>{terminalTabOwner?.id === tab.id ? '终端' : tab.title || '新标签页'}</span></button>
-                  <button className="workspace-tab-close" aria-label={`关闭 ${tab.title || '网页标签页'}`} title="关闭标签页" onClick={() => closeBrowserTab(tab.id)}><X size={12}/></button>
-                </div>)}
-                {workspaceTabs.map(tab => <div className={`workspace-file-tab ${(view === 'file' || view === 'terminal' && terminalTabOwner?.id === tab.id) && activeWorkspaceTab === tab.id ? 'active' : ''}`} key={tab.id}>
-                  <button role="tab" aria-selected={(view === 'file' || view === 'terminal' && terminalTabOwner?.id === tab.id) && activeWorkspaceTab === tab.id} title={tab.file?.path || tab.media?.name} onClick={() => { setActiveWorkspaceTab(tab.id); setSelectedFile(tab.file || null); setView(terminalTabOwner?.id === tab.id ? 'terminal' : 'file'); }}>{terminalTabOwner?.id === tab.id ? <SquareTerminal size={14}/> : <File size={14}/>}<span>{terminalTabOwner?.id === tab.id ? '终端' : tab.file?.name || tab.media?.name || '预览'}{tab.dirty ? ' *' : ''}</span></button>
-                  <button className="workspace-tab-close" aria-label={`关闭 ${tab.file?.name || tab.media?.name || '预览'}`} title="关闭标签页" onClick={() => closeWorkspaceTab(tab.id)}><X size={12}/></button>
-                </div>)}
-
-                <button className="workspace-new-tab" title="新建网页标签页" aria-label="新建网页标签页" onClick={newBrowserTab}><Plus size={17}/></button>
-              </div>
+              <WorkspaceTabs tabs={orderedWorkspaceTabs} activeId={selectedWorkspaceTabId} onSelect={selectWorkspaceTab} onClose={closeWorkspaceTab} onNew={newBrowserTab}/>
               {taskSession && ['task', 'workbench'].includes(view) ? <TaskTopbar actionsOnly contextOpen={contextPopupOpen} contextMode={contextPopupMode} onShowContext={() => { if (contextPopupOpen && contextPopupMode === 'context') { toggleContextPopup(); return; } setContextPopupMode('context'); if (!contextPopupOpen) setContextPopupOpen(true); }} onShowAvailable={() => { if (contextPopupOpen && contextPopupMode === 'available') { toggleContextPopup(); return; } setContextPopupMode('available'); if (!contextPopupOpen) setContextPopupOpen(true); }} contextSplitOpen={rightPanel === 'context'} onToggleContext={toggleContextPopup} onToggleContextSplit={() => updateRightPanel('context')} filesOpen={rightPanel === 'files'} onToggleFiles={() => updateRightPanel('files')}/> : <button className={`workspace-files-toggle ${rightPanel === 'files' ? 'active' : ''}`} title={rightPanel === 'files' ? '关闭文件目录' : '打开文件目录'} aria-label={rightPanel === 'files' ? '关闭文件目录' : '打开文件目录'} aria-pressed={rightPanel === 'files'} onClick={() => updateRightPanel('files')}><FolderOpen size={17}/></button>}
               {!window.desktop?.isElectron && connection.status !== "connected" && (
                 <button
@@ -2254,12 +2318,12 @@ function App() {
                   {appTabOpen && <AppCenter get={get} post={post} request={appRequest} onFiles={() => openRightPanel('files')} onTerminal={openTerminal} overlayVisible={Boolean(view !== 'app-center' || error || accountOpen || (uiRequest && uiRequest.presentation !== 'inline'))} onResume={id => { setAppRequest(null); loadSession(id); }} onError={value => setError(toUiError(value, 'app_center'))} onToggle={toggleSidebar}/>}
                 </div>
                 {browserTabs.filter(tab => tab.kind !== 'film-canvas').map(tab => <div className="workspace-tab-pane" key={tab.id} hidden={view !== 'browser' || activeWorkspaceTab !== tab.id}>
-                  <BrowserWorkspace browserId={tab.id} initialUrl={tab.url} agentOwned={tab.agentOwned} active={view === 'browser' && activeWorkspaceTab === tab.id} onFiles={() => openRightPanel('files')} onTerminal={openTerminal} onFilmCanvas={() => { setBrowserTabs(tabs => tabs.map(item => item.id === tab.id ? { ...item, kind: 'film-canvas', title: 'AI 画布', url: '' } : item)); setActiveWorkspaceTab(tab.id); setView('film-canvas'); }} onOpenApp={openSavedApp} onState={state => updateBrowserTab(tab.id, state)} onError={value => setError(toUiError(value, 'browser'))}/>
+                  <BrowserWorkspace browserId={tab.id} initialUrl={tab.url} agentOwned={tab.agentOwned} active={view === 'browser' && activeWorkspaceTab === tab.id} onFiles={() => openRightPanel('files')} onTerminal={openTerminal} onFilmCanvas={() => openFilmCanvas(tab.id)} onOpenApp={openSavedApp} onState={state => updateBrowserTab(tab.id, state)} onError={value => setError(toUiError(value, 'browser'))}/>
                 </div>)}
                 {workspaceTabs.map(tab => <div className="workspace-tab-pane" key={tab.id} hidden={view !== 'file' || activeWorkspaceTab !== tab.id}>
                   <PreviewWorkspace active={view === 'file' && activeWorkspaceTab === tab.id} file={tab.file} media={tab.media} workspace={tab.workspace} annotationSession={current?.id || 'new'} onCollaborate={tab.workspace?.path === activeWorkspace?.path ? send : undefined} onDirtyChange={dirty => setWorkspaceTabs(tabs => tabs.map(item => item.id === tab.id && item.dirty !== dirty ? { ...item, dirty } : item))} onClose={() => closeWorkspaceTab(tab.id)} onSaved={() => setFileRevision(x => x + 1)} onError={value => setError(toUiError(value, 'preview'))}/>
                 </div>)}
-                <div className="workspace-tab-pane" hidden={view !== 'film-canvas'}><React.Suspense fallback={<div className="film-canvas-loading"><LoaderCircle className="spin" size={20}/></div>}><FilmCanvas workspace={activeWorkspace} current={current} running={running} entries={entries} onSend={send} onStop={stop} active={view === 'film-canvas'} info={info} onCompact={compactContext} onGoal={manageGoal} canCompact={Boolean(current)} compacting={compacting} onExpert={expert => current ? applyExpert(expert) : setPendingExpert(expert)} sessionControls={<>{uiRequest?.presentation === "inline" && <InlineUiRequest request={uiRequest} onResolve={resolveUiRequest} onError={value => setError(toUiError(value, "canvas"))}/ >}{permission && current && <PermissionBar request={permission} sessionId={current.id} onResolved={() => { setPermission(null); loadSession(current.id, { preserveScroll: true }); }}/>}</>} conversation={entries.length || live ? <Conversation entries={entries.map(entry => {
+                <div className="workspace-tab-pane" hidden={view !== 'film-canvas'}><React.Suspense fallback={<div className="film-canvas-loading"><LoaderCircle className="spin" size={20}/></div>}><FilmCanvas workspace={activeWorkspace} current={current} running={running} entries={entries} onSend={sendFromCanvas} onStop={stop} active={view === 'film-canvas'} info={info} onCompact={compactContext} onGoal={manageGoal} canCompact={Boolean(current)} compacting={compacting} onExpert={expert => current ? applyExpert(expert) : setPendingExpert(expert)} sessionControls={<>{uiRequest?.presentation === "inline" && <InlineUiRequest request={uiRequest} onResolve={resolveUiRequest} onError={value => setError(toUiError(value, "canvas"))}/ >}{permission && current && <PermissionBar request={permission} sessionId={current.id} onResolved={() => { setPermission(null); loadSession(current.id, { preserveScroll: true }); }}/>}</>} conversation={entries.length || live ? <Conversation entries={entries.map(entry => {
                   if (entry.role !== 'user') return entry;
                   const clean = text => typeof text === 'string' ? text.split('\n\n[AI 影视画布上下文]')[0] : text;
                   return { ...entry, text: clean(entry.text), content: Array.isArray(entry.content) ? entry.content.map(part => part.type === 'text' ? { ...part, text: clean(part.text) } : part) : clean(entry.content) };
@@ -2375,6 +2439,8 @@ function App() {
         ) : (
           <Page
             settingsTarget={settingsTarget}
+            account={account}
+            onLogin={() => setAccountOpen(true)}
             view={view}
             info={info}
             current={current}
@@ -2590,12 +2656,15 @@ function Sidebar({
           <b>松开以添加工作目录</b>
         </div>
       )}
-      <div className="sidebar-brand">
-        <button className="brand-button" onClick={onToggle}>
-          <span className="brand-mark">M</span>
-          <strong>魔力工作台</strong>
-        </button>
-      </div>
+      {!window.desktop?.isElectron && (
+        <div className="sidebar-brand">
+          <button className="brand-button" onClick={onToggle}>
+            <span className="brand-mark">M</span>
+            <strong>魔力工作台</strong>
+          </button>
+          <ThemeToggle />
+        </div>
+      )}
       <nav className="main-nav">
         <div className="primary-nav">
           <button
@@ -7607,6 +7676,7 @@ function ComposerBase({
   onWorkspace,
   onMode,
   onModelsChanged,
+  onDirectoriesSaved,
   onAgents,
   onError,
   onOpenBoard,
@@ -8143,6 +8213,7 @@ function ComposerBase({
           <span>{workspaceLabel}</span>
           <ChevronRight size={12} />
         </button>
+        <SessionDirectories session={current} running={running} workspace={workspace} onSaved={onDirectoriesSaved} />
         <SessionStatistics statistics={current?.statistics} context={current?.context} />
         <div className="composer-hint">
           <span>
@@ -8949,6 +9020,8 @@ function ScheduleDialog({
 }
 
 function Page({
+  account,
+  onLogin,
   settingsTarget,
   view,
   info,
@@ -8962,9 +9035,11 @@ function Page({
   return (
     <div className="page-shell">
       {view === "models" ? (
-        <ModelPage info={info} onSaved={onSaved} onError={onError} />
+        <ModelPage info={info} account={account} onLogin={onLogin} onSaved={onSaved} onError={onError} />
       ) : (
         <SettingsPage
+          account={account}
+          onLogin={onLogin}
           target={settingsTarget}
           info={info}
           current={current}
@@ -8978,11 +9053,11 @@ function Page({
     </div>
   );
 }
-function ModelPage({ info, onSaved, onError }) {
+function ModelPage({ info, account, onLogin, onSaved, onError }) {
   const [tab, setTab] = useState("models");
   return (
     <>
-      <div className="settings-tabs" role="tablist" aria-label="模型">
+      <div className="settings-tabs model-page-tabs" role="tablist" aria-label="模型">
         <button
           role="tab"
           aria-selected={tab === "models"}
@@ -8991,6 +9066,9 @@ function ModelPage({ info, onSaved, onError }) {
         >
           <Bot size={16} />
           模型配置
+        </button>
+        <button role="tab" aria-selected={tab === "local"} className={tab === "local" ? "active" : ""} onClick={() => setTab("local")}>
+          <Download size={16} />自部署模型
         </button>
         <button
           role="tab"
@@ -9003,7 +9081,9 @@ function ModelPage({ info, onSaved, onError }) {
         </button>
       </div>
       {tab === "models" ? (
-        <Models info={info} onSaved={onSaved} onError={onError} />
+        <Models info={info} account={account} onLogin={onLogin} onSaved={onSaved} onError={onError} />
+      ) : tab === "local" ? (
+        <LocalModelSettings onSaved={onSaved} />
       ) : (
         <Analytics info={info} />
       )}
@@ -9088,7 +9168,7 @@ function modelPayload(draft, providerId) {
   };
 }
 
-function Models({ info, onSaved, onError }) {
+function Models({ info, account, onLogin, onSaved, onError }) {
   const providers = info?.providers || [],
     allModels = info?.models || [],
     protocols = info?.protocols || [];
@@ -9115,7 +9195,7 @@ function Models({ info, onSaved, onError }) {
       active = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [account?.authenticated]);
   const active = allModels.find((item) => item.id === info?.activeModelId);
   const [providerId, setProviderId] = useState(
     providers[0]?.id || active?.providerId || "",
@@ -9136,7 +9216,9 @@ function Models({ info, onSaved, onError }) {
     [remoteStatus, setRemoteStatus] = useState(""),
     [remoteBusy, setRemoteBusy] = useState(false);
   const provider = providers.find((item) => item.id === providerId),
-    providerModels = allModels.filter((item) => item.providerId === providerId);
+    providerModels = provider?.managed && !account?.authenticated
+      ? []
+      : allModels.filter((item) => item.providerId === providerId);
   const knownRemote = new Set(providerModels.map((item) => item.model));
   const visibleRemoteModels = filterRemoteModels(remoteModels, remoteSearch);
   useEffect(() => {
@@ -9424,11 +9506,11 @@ function Models({ info, onSaved, onError }) {
                 {provider.managed ? (
                   <div>
                     <small>
-                      {subject?.subjectType === "enterprise"
+                      {!account?.authenticated ? "账户状态" : subject?.subjectType === "enterprise"
                         ? `${subject.name}可用魔力值`
                         : "可用魔力值"}
                     </small>
-                    <b>{Number(balance || 0).toFixed(6)} 魔力值</b>
+                    <b>{account?.authenticated ? `${Number(balance || 0).toFixed(6)} 魔力值` : "未登录"}</b>
                   </div>
                 ) : (
                   <>
@@ -9447,9 +9529,8 @@ function Models({ info, onSaved, onError }) {
                   </>
                 )}
               </div>
-              <div className="model-workspace-head">
-                <h3>模型</h3>
-                {!provider.managed && (
+              {!provider.managed && (
+                <div className="model-workspace-head model-workspace-actions" aria-label="模型操作">
                   <div className="pane-head-actions">
                     <button onClick={fetchModels}>
                       <RefreshCw size={14} />
@@ -9460,8 +9541,8 @@ function Models({ info, onSaved, onError }) {
                       添加模型
                     </button>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
               <section className="model-catalog">
                 <header>
                   <h3>
@@ -9558,7 +9639,12 @@ function Models({ info, onSaved, onError }) {
                   ))}
                   {!providerModels.length && (
                     <div className="empty-list">
-                      {provider.managed
+                      {provider.managed && !account?.authenticated ? (
+                        <div className="model-login-required">
+                          <span>未登录，无法获取模型</span>
+                          <button type="button" className="primary-action" onClick={onLogin}>立即登录</button>
+                        </div>
+                      ) : provider.managed
                         ? "后台尚未发布可用模型"
                         : "还没有模型，点击“添加模型”开始配置"}
                     </div>
@@ -10700,6 +10786,8 @@ function DebugSettings({ onError }) {
   );
 }
 function SettingsPage({
+  account,
+  onLogin,
   target,
   info,
   current,
@@ -10710,12 +10798,30 @@ function SettingsPage({
   onOpenSession,
 }) {
   const [tab, setTab] = useState(target?.tab || "models");
+  const settingsTabsRef = useRef(null);
+  const [settingsTabScroll, setSettingsTabScroll] = useState({ left: false, right: false });
   useEffect(() => {
     if (target?.tab) setTab(target.tab);
   }, [target]);
+  useEffect(() => {
+    const element = settingsTabsRef.current;
+    if (!element) return undefined;
+    const updateScrollState = () => setSettingsTabScroll({ left: element.scrollLeft > 2, right: element.scrollLeft + element.clientWidth < element.scrollWidth - 2 });
+    updateScrollState();
+    element.addEventListener("scroll", updateScrollState, { passive: true });
+    const observer = new ResizeObserver(updateScrollState);
+    observer.observe(element);
+    return () => { element.removeEventListener("scroll", updateScrollState); observer.disconnect(); };
+  }, []);
+  function scrollSettingsTabs(direction) {
+    settingsTabsRef.current?.scrollBy({ left: direction * Math.max(180, settingsTabsRef.current.clientWidth * 0.65), behavior: "smooth" });
+  }
   return (
     <>
-      <div className="settings-tabs" role="tablist">
+      <div className="settings-tabs-shell">
+        <button className="settings-tabs-arrow" type="button" aria-label="向左滚动设置" disabled={!settingsTabScroll.left} onClick={() => scrollSettingsTabs(-1)}><ChevronLeft size={18} /></button>
+        <div className="settings-tabs" ref={settingsTabsRef} onWheel={(event) => { if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) { event.currentTarget.scrollLeft += event.deltaY; event.preventDefault(); } }} role="tablist" aria-label="设置">
+        <button role="tab" aria-selected={tab === "appearance"} className={tab === "appearance" ? "active" : ""} onClick={() => setTab("appearance")}><Images size={16}/>主题</button>
         <button
           role="tab"
           aria-selected={tab === "models"}
@@ -10735,6 +10841,7 @@ function SettingsPage({
           权限配置
         </button>
         <button role="tab" aria-selected={tab === "mcp"} className={tab === "mcp" ? "active" : ""} onClick={() => setTab("mcp")}><Settings2 size={16} />MCP 服务</button>
+        <button role="tab" aria-selected={tab === "credentials"} className={tab === "credentials" ? "active" : ""} onClick={() => setTab("credentials")}><KeyRound size={16} />密码存储</button>
         <button role="tab" aria-selected={tab === "acp"} className={tab === "acp" ? "active" : ""} onClick={() => setTab("acp")}><Bot size={16} />外部 Agent</button>
         <button
           role="tab"
@@ -10781,11 +10888,17 @@ function SettingsPage({
           <RefreshCw size={16} />
           应用更新
         </button>
+        </div>
+        <button className="settings-tabs-arrow" type="button" aria-label="向右滚动设置" disabled={!settingsTabScroll.right} onClick={() => scrollSettingsTabs(1)}><ChevronRight size={18} /></button>
       </div>
-      {tab === "models" ? (
-        <Models info={info} onSaved={onSaved} onError={onError} />
+      {tab === "appearance" ? (
+        <AppearanceSettings />
+      ) : tab === "models" ? (
+        <Models info={info} account={account} onLogin={onLogin} onSaved={onSaved} onError={onError} />
       ) : tab === "mcp" ? (
         <McpSettings get={get} post={post} />
+      ) : tab === "credentials" ? (
+        <CredentialVaultSettings get={get} post={post} onError={onError} />
       ) : tab === "acp" ? (
         <AcpSettings get={get} post={post} />
       ) : tab === "voice" ? (
@@ -11012,7 +11125,7 @@ function preview(value) {
   return x.length > 90 ? `${x.slice(0, 90)}…` : x;
 }
 createRoot(document.getElementById("root")).render(
-  <>
+  <AppearanceProvider>
     <div
       className={window.desktop?.isElectron ? "desktop-root" : "browser-root"}
     >
@@ -11020,5 +11133,5 @@ createRoot(document.getElementById("root")).render(
       <App />
     </div>
     <ActionPopoverHost />
-  </>,
+  </AppearanceProvider>,
 );

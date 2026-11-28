@@ -8,7 +8,7 @@ import { appendApiLog, createApiLogId } from './api-logs.mjs';
 import { accountServerUrl, accountToken, listManagedModels, refreshAccount, settleApiUsage } from './account.mjs';
 import { nativeAttachment } from './attachment-types.mjs';
 import { modelProfiles } from './model-profiles.mjs';
-import { applyReasoning, normalizeReasoningSettings, reasoningOptions } from './reasoning.mjs';
+import { applyReasoning, normalizeReasoningSettings, reasoningOptions, extractionReasoningSettings } from './reasoning.mjs';
 
 const MANAGED_PROVIDER_ID = 'mli-managed';
 let catalogRefreshedAt = 0;
@@ -437,10 +437,13 @@ function responseMetadata(response) {
   return { httpStatus: response.status, headers };
 }
 
-export async function* chat({ messages, system, runtimeContext, tools = [], signal, sessionId, step, modelSelection = getRunContext()?.modelSelection } = {}) {
+export async function* chat({ messages, system, runtimeContext, tools = [], signal, sessionId, step, reasoningPurpose, maxOutputTokens = getRunContext()?.config?.agent?.runControl?.maxOutputTokens, modelSelection = getRunContext()?.modelSelection } = {}) {
   const { provider, model } = modelSelection || activePair();
   if (!provider || !model) { yield { type: 'error', message: '请先添加服务商和模型' }; return; }
-  const request = buildRequest(provider, model, messages, system, tools, true, getRunContext()?.config?.agent?.runControl?.maxOutputTokens, sessionId, runtimeContext);
+  const enriched = modelProfiles.enrich(model);
+  const extraction = reasoningPurpose === 'extraction' ? extractionReasoningSettings(enriched, provider.protocol) : null;
+  const requestModel = extraction ? { ...enriched, reasoningSettings: extraction } : enriched;
+  const request = buildRequest(provider, requestModel, messages, system, tools, true, maxOutputTokens, sessionId, runtimeContext);
   ensureOutputReservation(request.body, provider, model);
   const budget = requestBudget(request.body, { contextWindow: model.contextWindow });
   if (!budget.fits) { const error = contextBudgetError(budget); yield { type: 'error', message: error.message, code: error.code, details: { stage: 'context_budget', name: 'ContextBudgetError', contextBudget: budget } }; return; }
