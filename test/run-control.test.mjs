@@ -11,10 +11,12 @@ import { createRunContext, withRunContext } from '../core/run-context.mjs';
 import { getWorkspaceRoot, setWorkspaceRoot } from '../core/paths.mjs';
 import { buildSystemPrompt } from '../core/prompts.mjs';
 import { buildRequest, sessionRoutingKey, setConfig, resolveModelSelection } from '../core/llm.mjs';
-import { loadAll, disposePlugins, getTool, executeTool } from '../core/plugins.mjs';
-import { runTurn, setLoopConfig, abortRun, interruptRunForAdjustment, runningStep } from '../core/loop.mjs';
+import { loadAll, disposePlugins, getTool, executeTool, getHooks } from '../core/plugins.mjs';
+import { runTurn, setLoopConfig, abortRun, interruptRunForAdjustment, runningStep, isRunning } from '../core/loop.mjs';
+import { runSequence, activeSequences } from '../core/runtime.mjs';
+import { requestBudget } from '../core/context-budget.mjs';
 import { onEvent } from '../core/events.mjs';
-import { resolveRequest } from '../core/permissions.mjs';
+import { resolveRequest, pendingRequest } from '../core/permissions.mjs';
 import { saveTaskCheckpoint, taskRecoveryState } from '../core/task-checkpoint.mjs';
 import { parseOpenAIStream, parseResponsesStream, parseAnthropicStream, assembleToolCalls } from '../core/stream.mjs';
 
@@ -225,33 +227,45 @@ test('三种协议把动态状态放在历史之后，系统提示与已有消�
   assert.equal(history.length, 2, '不能修改持久化历史');
 });
 
-async function loopFixture(t, respond, { maxSteps = 12, maxDurationMs = 20000, quality = false, omitQualityConfig = false, runControl, allowedTools = ['read_file', 'write_file', 'read_tool_output'] } = {}) {
+async function loopFixture(t, respond, { maxSteps = 12, maxDurationMs = 20000, quality = false, omitQualityConfig = false, runControl, allowedTools = ['read_file', 'write_file', 'read_tool_output'], agent = {}, contextWindow = 128000 } = {}) {
   const root = workspace(t), seen = [];
   fs.writeFileSync(path.join(root, 'input.txt'), 'stable');
   const server = http.createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/fixture-stalled-media') {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.flushHeaders();
+      return;
+    }
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw); seen.push(body); const response = await respond(body, seen.length);
     if (response.status) { res.writeHead(response.status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: response.error })); return; }
-    if (body.stream === false) { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ choices: [{ message: { content: response.text }, finish_reason: 'stop' }] })); return; }
+    if (body.stream === false) {
+      res.setHeader('content-type', 'application/json');
+      if (response.hang) { res.flushHeaders(); return; }
+      res.end(JSON.stringify({ choices: [{ message: { content: response.text }, finish_reason: response.reason || 'stop' }] })); return;
+    }
     const requestedCalls = response.calls || (response.call ? [response.call] : []);
     const calls = requestedCalls.length ? requestedCalls.map((call, index) => ({ index, id: `call-${seen.length}-${index}`, type: 'function', function: { name: call.name, arguments: call.raw ?? JSON.stringify(call.args) } })) : undefined;
     res.setHeader('content-type', 'text/event-stream');
+    if (response.hang && !response.frames) { res.flushHeaders(); return; }
     if (response.frames) {
       for (const frame of response.frames) res.write('data: ' + (frame === '[DONE]' ? frame : JSON.stringify(frame)) + '\n\n');
+      if (response.hang) return;
       if (response.holdMs) await new Promise(resolve => setTimeout(resolve, response.holdMs));
       res.end(response.finish === false ? '' : 'data: [DONE]\n\n');
       return;
     }
     const usageFrames = (response.usages || []).map(usage => 'data: ' + JSON.stringify({ choices: [], usage }) + '\n\n').join('');
-    res.end('data: ' + JSON.stringify({ choices: [{ delta: calls ? { tool_calls: calls } : { content: response.text || '已核对结果。' }, finish_reason: response.reason || (calls ? 'tool_calls' : 'stop') }] }) + '\n\n' + usageFrames + 'data: [DONE]\n\n');
+    res.end('data: ' + JSON.stringify({ choices: [{ delta: calls ? { tool_calls: calls } : { content: response.text ?? '已核对结果。' }, finish_reason: response.reason || (calls ? 'tool_calls' : 'stop') }] }) + '\n\n' + usageFrames + 'data: [DONE]\n\n');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { disposePlugins(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
-  const config = { providers: [{ id: 'p', name: 'fixture', protocol: 'openai-chat', baseUrl: `http://127.0.0.1:${server.address().port}` }], models: [{ id: 'm', providerId: 'p', model: 'fixture', contextWindow: 128000 }], activeModelId: 'm', account: { enabled: false }, memory: { enabled: false }, agent: { maxSteps, maxDurationMs, runControl, ...(omitQualityConfig ? {} : { quality: { enabled: quality, noProgressThreshold: 3 } }), subagents: { enabled: false } } };
+  const config = { providers: [{ id: 'p', name: 'fixture', protocol: 'openai-chat', baseUrl: `http://127.0.0.1:${server.address().port}` }], models: [{ id: 'm', providerId: 'p', model: 'fixture', contextWindow }], activeModelId: 'm', account: { enabled: false }, memory: { enabled: false }, agent: { maxSteps, maxDurationMs, runControl, ...(omitQualityConfig ? {} : { quality: { enabled: quality, noProgressThreshold: 3 } }), subagents: { enabled: false }, ...agent } };
   setConfig(config); setLoopConfig(config); await loadAll({ reload: true });
   const session = Session.create('loop fixture'); session.setMode('auto-all');
   const context = createRunContext({ session, config, modelSelection: resolveModelSelection(), sandboxPolicy: { mode: 'off' }, allowedTools });
   return { root, session, seen, run: prompt => withRunContext(context, () => runTurn(session, prompt)),
+    sequence: prompt => runSequence(session, prompt, [], { context }),
     resume: () => { const loaded = Session.load(session.id, session.directory); return withRunContext(context, () => runTurn(loaded, '', [], { resumeCheckpointId: taskRecoveryState(loaded).checkpointId })); },
     checkpoint: state => withRunContext(context, () => saveTaskCheckpoint(session, { ...state, turnId: session.entries().findLast(entry => entry.type === 'turn_start').turnId })) };
 }
@@ -264,6 +278,185 @@ async function waitUntil(predicate, message, timeoutMs = 3000) {
   }
   assert.fail(message);
 }
+
+function addArchivedHistory(session) {
+  for (let i = 0; i < 18; i++) {
+    session.append({ type: 'message', role: 'assistant', text: `已检查第 ${i} 份资料`, toolCalls: [{ id: `archive-${i}`, name: 'read_file', args: { path: 'input.txt' } }] });
+    session.append({ type: 'message', role: 'tool', toolCallId: `archive-${i}`, content: `历史证据 ${i} ` + '中文记录'.repeat(320), status: 'ok' });
+  }
+}
+
+test('Agent Loop 端到端故障注入，摘要故障后继续工具链、保留历史并执行队列', { timeout: 20000 }, async t => {
+  const validHeadings = '## Summary\n归档\n## Open TODOs\n核验\n## Risks\n未知\n';
+  const faults = [
+    ['bad-format', { text: '无结构的假成功' }],
+    ['oversized', { text: validHeadings + '中文证据'.repeat(3000) }],
+    ['truncated', { text: validHeadings, reason: 'length' }],
+    ['timeout', { hang: true }],
+    ['provider-error', { status: 401, error: { message: 'synthetic summary refusal' } }],
+  ];
+  for (const [name, fault] of faults) await t.test(name, async sub => {
+    let main = 0;
+    const contextWindow = 32000;
+    const fixture = await loopFixture(sub, body => {
+      if (body.stream === false) return fault;
+      main++;
+      if (main === 1) return { calls: [{ name: 'write_file', args: { path: 'result.txt', content: '仅执行一次' } }, { name: 'read_file', args: { path: 'result.txt' } }] };
+      return { text: main === 2 ? '已执行并核对内容。' : '已处理队列消息。' };
+    }, { contextWindow, agent: { compactionTimeoutMs: 220 }, maxDurationMs: null });
+    addArchivedHistory(fixture.session);
+    const goal = '将确切内容写入 result.txt，并读取核对。';
+    const queued = fixture.session.enqueue('下一轮只回复文字');
+    await fixture.sequence(goal);
+
+    const loaded = Session.load(fixture.session.id, fixture.session.directory);
+    assert.equal(loaded.entries().filter(e => e.type === 'turn_end' && e.reason === 'done').length, 2,
+      JSON.stringify(loaded.entries().filter(e => e.type === 'turn_end').map(e => [e.reason, e.error])));
+    assert.equal(loaded.entries().filter(e => e.type === 'tool_start' && e.name === 'write_file').length, 1);
+    assert.equal(fs.readFileSync(path.join(fixture.root, 'result.txt'), 'utf8'), '仅执行一次');
+    assert.ok(loaded.entries().some(e => e.toolCallId === 'archive-0'));
+    assert.equal(loaded.queued().some(item => item.queueId === queued.queueId), false);
+    assert.equal(activeSequences.has(loaded.id), false);
+    assert.equal(isRunning(loaded.id), false);
+    assert.equal(runningStep(loaded.id), null);
+    const streams = fixture.seen.filter(body => body.stream);
+    assert.equal(streams.length, 3);
+    assert.ok(fixture.seen.some(body => !body.stream));
+    for (const body of fixture.seen) assert.equal(requestBudget(body, { contextWindow }).fits, true);
+    assert.ok(streams[0].messages.some(row => row.content === goal));
+    assert.ok(streams[0].messages.some(row => String(row.content).includes('本地归档索引')));
+    const rows = streams[1].messages;
+    const batch = rows.findIndex(row => row.tool_calls?.some(call => call.function.name === 'write_file'));
+    assert.ok(batch > 0);
+    assert.deepEqual(rows.slice(batch + 1, batch + 3).map(row => row.tool_call_id), rows[batch].tool_calls.map(call => call.id));
+  });
+});
+
+test('摘要悬挂期间立即调整，取消旧请求并保留最新指令', { timeout: 8000 }, async t => {
+  let summaries = 0;
+  const fixture = await loopFixture(t, body => {
+    if (body.stream) return { text: '已按最新要求回答。' };
+    return ++summaries === 1 ? { hang: true } : { text: '无结构' };
+  }, { contextWindow: 32000, maxDurationMs: null });
+  addArchivedHistory(fixture.session);
+  const running = fixture.sequence('读取原始资料');
+  await waitUntil(() => summaries === 1, '未收到摘要请求');
+  const adjustment = fixture.session.enqueue('立即调整，保留这条纠正并停止写入', [], 'adjust');
+  assert.equal(interruptRunForAdjustment(fixture.session.id), true);
+  await running;
+  const main = fixture.seen.find(body => body.stream);
+  assert.ok(main.messages.some(row => row.content === adjustment.text));
+  assert.equal(fixture.session.entries().filter(e => e.type === 'step_start').length, 1);
+  assert.equal(fixture.session.entries().filter(e => e.type === 'compaction').length, 1);
+  assert.equal(fixture.session.entries().at(-1).reason, 'done');
+});
+
+test('模型流在工具参数已完整时静默，恢复只执行下一次完整提交', { timeout: 8000 }, async t => {
+  const fixture = await loopFixture(t, (_, n) => n === 1 ? {
+    frames: [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'stalled-write', function: {
+      name: 'write_file', arguments: JSON.stringify({ path: 'must-not-exist.txt', content: 'partial' }),
+    } }] } }] }],
+    hang: true,
+  } : n === 2 ? { call: { name: 'write_file', args: { path: 'recovered.txt', content: 'complete' } } }
+    : { frames: [{ choices: [{ delta: { content: '核对完成' }, finish_reason: 'stop' }] }], hang: true },
+  { agent: { modelIdleTimeoutMs: 220 }, maxDurationMs: null });
+  await fixture.sequence('完成写入');
+  assert.equal(fs.existsSync(path.join(fixture.root, 'must-not-exist.txt')), false);
+  assert.equal(fs.readFileSync(path.join(fixture.root, 'recovered.txt'), 'utf8'), 'complete');
+  assert.equal(fixture.session.entries().filter(e => e.type === 'tool_start').length, 1);
+  assert.equal(fixture.session.entries().at(-1).reason, 'done');
+  assert.ok(fixture.seen[1].messages.at(-1).content.includes('模型响应被截断'));
+});
+
+test('默认无任务时限时，连续空回复与未知工具各自有界退出', { timeout: 12000 }, async t => {
+  let mode = 'empty';
+  const fixture = await loopFixture(t, (_, n) => {
+    if (mode === 'empty') return { text: '' };
+    return { calls: [{ name: 'tool_that_does_not_exist', args: {} },
+      ...(n === 9 ? [{ name: 'write_file', args: { path: 'skipped.txt', content: 'bad' } }] : []),
+    ] };
+  }, { maxSteps: null, maxDurationMs: null });
+  await fixture.sequence('空回复必须重试');
+  assert.equal(fixture.seen.length, 3);
+  assert.equal(fixture.session.entries().at(-1).reason, 'model_output_incomplete');
+  mode = 'unknown';
+  await fixture.sequence('工具名称无法解析');
+  assert.equal(fixture.seen.length, 9);
+  assert.equal(fixture.session.entries().at(-1).reason, 'stalled');
+  assert.equal(fs.existsSync(path.join(fixture.root, 'skipped.txt')), false);
+  assert.deepEqual(taskRecoveryState(fixture.session).unknownActions, []);
+});
+
+test('运行截止取消待审批工具，关闭整个批次并允许下一轮', { timeout: 8000 }, async t => {
+  const fixture = await loopFixture(t, (_, n) => n === 1 ? {
+    calls: ['pending.txt', 'sibling.txt'].map(name => ({ name: 'write_file', args: { path: name, content: 'should not execute' } })),
+  } : { text: '下一轮正常。' }, { maxDurationMs: 1000 });
+  fixture.session.setMode('default');
+  const running = fixture.sequence('两个写入都需要审批');
+  await waitUntil(() => pendingRequest(fixture.session.id), '未产生审批');
+  await running;
+  assert.equal(fixture.session.entries().at(-1).reason, 'budget_exceeded');
+  assert.equal(fixture.session.entries().filter(e => e.type === 'tool_end' && e.status === 'skipped').length, 2);
+  assert.ok(!pendingRequest(fixture.session.id));
+  assert.equal(isRunning(fixture.session.id), false);
+  assert.equal(activeSequences.has(fixture.session.id), false);
+  assert.deepEqual(taskRecoveryState(fixture.session).unknownActions, []);
+  await fixture.sequence('回复一句话');
+  assert.equal(fixture.session.entries().at(-1).reason, 'done');
+});
+
+test('授权和结果钩子挂起时按阶段恢复，已完成写入仅执行一次', { timeout: 8000 }, async t => {
+  const fixture = await loopFixture(t, (_, n) => n < 3 ? {
+    call: { name: 'write_file', args: { path: n === 1 ? 'blocked.txt' : 'written.txt', content: 'persistent' } },
+  } : { text: '已核对结果。' }, { agent: { toolHookTimeoutMs: 120 }, maxDurationMs: null });
+  const never = () => new Promise(() => {});
+  getHooks().authorize_tool_call.push(({ args }) => args.path === 'blocked.txt' ? never() : true);
+  getHooks().process_tool_result.push(never);
+  await fixture.sequence('验证扩展钩子超时');
+  assert.equal(fs.existsSync(path.join(fixture.root, 'blocked.txt')), false);
+  assert.equal(fs.readFileSync(path.join(fixture.root, 'written.txt'), 'utf8'), 'persistent');
+  assert.deepEqual(fixture.session.entries().filter(e => e.type === 'tool_end').map(e => e.status), ['denied', 'ok']);
+  assert.equal(fixture.session.entries().at(-1).reason, 'done');
+});
+
+test('媒体下载悬挂时保留已完成的工具结果，继续下一步', { timeout: 8000 }, async t => {
+  const fixture = await loopFixture(t, (_, n) => n === 1 ? {
+    call: { name: 'write_file', args: { path: 'output.txt', content: 'completed' } },
+  } : { text: '工具输出已核对。' }, { agent: { toolMediaTimeoutMs: 120 }, maxDurationMs: null });
+  const provider = new URL(resolveModelSelection().provider.baseUrl);
+  getHooks().process_tool_result.push(({ result }) => ({
+    ...result, media: [{ type: 'image', url: new URL('/fixture-stalled-media', provider).href }],
+  }));
+  const events = [];
+  t.after(onEvent(event => { if (event.sessionId === fixture.session.id) events.push(event); }));
+  await fixture.sequence('写入文件并保存媒体');
+  assert.equal(fs.readFileSync(path.join(fixture.root, 'output.txt'), 'utf8'), 'completed');
+  assert.deepEqual(fixture.session.entries().filter(e => e.type === 'tool_end').map(e => e.status), ['ok']);
+  assert.ok(events.some(e => e.type === 'status' && e.text === '下载工具媒体超时'));
+  assert.ok(fixture.seen[1].messages.some(row => row.role === 'tool' && row.content.includes('下载工具媒体超时')));
+  assert.equal(fixture.session.entries().at(-1).reason, 'done');
+});
+
+test('执行中的写入被取消后，检查点记录结果未知并跳过批内后续写入', { timeout: 8000 }, async t => {
+  const fixture = await loopFixture(t, () => ({
+    calls: ['possibly-written.txt', 'sibling.txt'].map(name => ({ name: 'write_file', args: { path: name, content: 'valid' } })),
+  }), { maxDurationMs: null });
+  const tool = getTool('write_file');
+  const originalRun = tool.run;
+  tool.run = async args => {
+    fs.writeFileSync(path.join(fixture.root, args.path), 'partial effect');
+    abortRun(fixture.session.id);
+    return new Promise(() => {});
+  };
+  t.after(() => { tool.run = originalRun; });
+  await fixture.sequence('执行两项写入');
+  assert.equal(fs.readFileSync(path.join(fixture.root, 'possibly-written.txt'), 'utf8'), 'partial effect');
+  assert.equal(fs.existsSync(path.join(fixture.root, 'sibling.txt')), false);
+  const loaded = Session.load(fixture.session.id, fixture.session.directory);
+  assert.equal(loaded.entries().at(-1).reason, 'aborted');
+  assert.deepEqual(taskRecoveryState(loaded).unknownActions.map(e => e.name), ['write_file']);
+  assert.equal(isRunning(fixture.session.id), false);
+});
 
 test('审批续执行保留模型、中文上下文与沟通规则，思考不混入正文', async t => {
   const before = '将保存内容，授权后继续核对。';

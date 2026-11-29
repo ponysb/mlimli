@@ -22,6 +22,7 @@ import { listLocalSkills } from './local-skills.mjs';
 import { registerLanguageServer, resetLanguageServers } from './lsp.mjs';
 import { registerChannelAdapter } from './channels.mjs';
 import { getSandboxPolicy, withSandboxPolicy, SandboxError } from './sandbox-policy.mjs';
+import { withOperationDeadline } from './operation-deadline.mjs';
 
 export const PLUGINS_DIR = path.join(APP_ROOT, 'plugins');
 if (DATA_ROOT !== APP_ROOT && moduleRuntime.register) moduleRuntime.register('./plugin-resolver.mjs', import.meta.url, { data: { appRoot: APP_ROOT, dataRoot: DATA_ROOT, pluginsRoot: USER_PLUGINS_DIR } });
@@ -119,13 +120,14 @@ export function resolveUiRequest(reqId, value, sessionId) {
   return true;
 }
 
-function makeUi(session) {
+function makeUi(session, signal) {
+  const request = (kind, payload) => uiRequest(session, kind, payload, undefined, signal);
   return {
-    confirm: (text) => uiRequest(session, 'confirm', { text }),
-    select: (text, options) => uiRequest(session, 'select', { text, options }),
-    choose: (text, options) => uiRequest(session, 'choose', { text, options }),
-    input: (text, placeholder) => uiRequest(session, 'input', { text, placeholder }),
-    present: (title, body) => uiRequest(session, 'present', { title, text: body ?? title }),
+    confirm: (text) => request('confirm', { text }),
+    select: (text, options) => request('select', { text, options }),
+    choose: (text, options) => request('choose', { text, options }),
+    input: (text, placeholder) => request('input', { text, placeholder }),
+    present: (title, body) => request('present', { title, text: body ?? title }),
     set_status: (text) => { emit('status', { sessionId: session?.id, text: String(text ?? '') }); return true; },
     notify: (text, level = 'info') => { emit('notify', { sessionId: session?.id, text: String(text ?? ''), level }); return true; },
   };
@@ -413,45 +415,48 @@ export async function executeTool(tool, args, { session, signal, timeoutMs, dept
   if (signal?.aborted) throw new Error('任务已停止');
   const executionLease = getRunContext()?.assertExecutionLease;
   if (executionLease) {
-    await executionLease();
+    await withOperationDeadline(signal, Math.min(timeoutMs ?? 10000, 10000), '检查执行租约超时', executionLease);
     if (signal?.aborted) throw new Error('任务已停止');
   }
   assertAgentTool(tool, args);
   const sandboxPolicy = getSandboxPolicy();
   if (sandboxPolicy.mode === 'read-only' && (tool.pi || tool.name === 'mcp')) throw new SandboxError('只读沙箱禁止通用插件或 MCP 执行');
   if (sandboxPolicy.mode === 'read-only' && tool.permission === 'L1') throw new SandboxError('只读沙箱禁止工作区写入；审批允许不会扩大沙箱权限');
+  const ac = new AbortController();
   const ctx = {
     depth, callId,
-    signal,
+    signal: ac.signal,
     session,
     timeoutMs,
     bashTimeoutMs: timeoutMs,
     emit: (type, data) => emit(type, { sessionId: session?.id, ...data }),
-    ui: makeUi(session),
+    ui: makeUi(session, ac.signal),
   };
   const releaseResource = getRunContext()?.acquireResource?.(tool) || (() => {});
-  const ac = new AbortController();
-  const isCoreBash = (tool.name === 'bash' || tool.managesTimeout === true) && tool.plugin === 'core';
+  const managesTimeout = (tool.name === 'bash' || tool.managesTimeout === true) && tool.plugin === 'core';
   let rejectAbort;
   const cancelled = new Promise((_, reject) => { rejectAbort = reject; });
-  const onAbort = () => { ac.abort(); if (!isCoreBash) rejectAbort(new Error('任务已停止')); };
+  // A tool can emit a synchronous cancellation event before the race is set up.
+  cancelled.catch(() => {});
+  const onAbort = () => { ac.abort(); if (!managesTimeout) rejectAbort(new Error('任务已停止')); };
   signal?.addEventListener('abort', onAbort);
   let timer, resourceDeferred = false;
   try {
     const run = tool.run ?? tool.execute;
     // bash owns its timeout and awaits process/container teardown. A Promise
     // race here would report cancellation while its process was still alive.
-    const runPromise = Promise.resolve(withSandboxPolicy(sandboxPolicy, () => run(args ?? {}, { ...ctx, signal: ac.signal })));
+    ac.signal.throwIfAborted();
+    const runPromise = Promise.resolve(withSandboxPolicy(sandboxPolicy, () => run(args ?? {}, ctx)));
     // A plugin may ignore cancellation. Keep its lease until the actual work ends.
     runPromise.then(releaseResource, releaseResource);
     resourceDeferred = true;
-    const result = isCoreBash ? await runPromise : await Promise.race([
+    const result = managesTimeout ? await runPromise : await Promise.race([
       cancelled,
       runPromise,
       new Promise((_, rej) => {
         timer = setTimeout(() => {
           ac.abort();
-          rej(new Error(`工具 ${tool.name} 超时（${timeoutMs}ms）`));
+          rej(Object.assign(new Error(`工具 ${tool.name} 执行超时`), { code: 'TOOL_TIMEOUT' }));
         }, (tool.name === 'mcp' ? Math.max(timeoutMs ?? 60000, 240000) : (timeoutMs ?? 60000)) + 5000);
       }),
     ]);
@@ -472,17 +477,17 @@ export async function invokeTool(name, args, options = {}) {
   const depth = options.depth || 0;
   if (depth > 8) throw new Error('插件工具嵌套超过上限');
   for (const hook of getHooks().authorize_tool_call) if (await hook({ session: options.session, tool, args, name }) === false) throw new Error('被插件授权钩子拒绝');
-  const decision = await authorize({ session: options.session, tool, args, timeoutMs: options.timeoutMs });
+  const decision = await authorize({ session: options.session, tool, args, timeoutMs: options.timeoutMs, signal: options.signal });
   if (!decision.ok) { const error = new Error(decision.reason || '工具权限拒绝'); error.code = 'PLUGIN_PERMISSION_DENIED'; throw error; }
   let result = await executeTool(tool, args, { ...options, depth: depth + 1 });
   for (const hook of getHooks().process_tool_result) result = (await hook({ session: options.session, tool, args, result, signal: options.signal })) ?? result;
   return result;
 }
-export async function executeSlashCommand(slash, session) {
+export async function executeSlashCommand(slash, session, { signal } = {}) {
   const cmd = getCommand(slash.command);
   if (!cmd?.handler) throw new Error('命令不存在');
   const tool = { name: `command:${cmd.name}`, plugin: cmd.plugin, permission: cmd.permission || 'L2', run: async (_args, ctx) => ({ content: (await cmd.handler(slash.args, ctx)) || '命令已执行' }) };
-  const decision = await authorize({ session, tool, args: { arguments: slash.args } });
+  const decision = await authorize({ session, tool, args: { arguments: slash.args }, signal });
   if (!decision.ok) throw new Error(decision.reason || '命令权限拒绝');
-  return executeTool(tool, {}, { session, timeoutMs: 60000 });
+  return executeTool(tool, {}, { session, signal, timeoutMs: 60000 });
 }

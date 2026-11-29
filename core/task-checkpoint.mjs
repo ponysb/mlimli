@@ -17,8 +17,13 @@ export function taskRecoveryState(session) {
   const ending = turn.findLast(entry => entry.type === 'turn_end');
   if (ending?.reason === 'done') return { available: false, reason: 'done' };
   const baseline = turn.find(entry => entry.type === 'task_checkpoint' && Array.isArray(entry.baseline));
-  const results = new Set(turn.filter(entry => entry.type === 'tool_end').map(entry => entry.callId));
-  const unknown = turn.filter(entry => entry.type === 'tool_start' && !results.has(entry.callId)).map(entry => ({ callId: entry.callId, name: entry.name, state: 'unknown' }));
+  const callKey = entry => JSON.stringify([entry.step ?? null, entry.callId]);
+  const results = new Map(turn.filter(entry => entry.type === 'tool_end').map(entry => [callKey(entry), entry]));
+  const unknown = turn.filter(entry => {
+    if (entry.type !== 'tool_start') return false;
+    const result = results.get(callKey(entry));
+    return !result || result.outcomeUnknown === true;
+  }).map(entry => ({ callId: entry.callId, name: entry.name, state: 'unknown' }));
   return { available: true, checkpointId: checkpoint.id, turnId: start.turnId, goal: start.prompt,
     phase: checkpoint.phase, reason: ending && ending.id > checkpoint.id ? ending.reason : 'interrupted', stepCount: turn.filter(entry => entry.type === 'step_start').reduce((count, entry) => Math.max(count, entry.step + 1), checkpoint.stepCount || 0),
     toolCount: Math.max(checkpoint.toolCount || 0, turn.filter(entry => entry.type === 'tool_start').length), activeDurationMs: checkpoint.activeDurationMs || 0,

@@ -388,13 +388,13 @@ export class AgentManager {
   }
   pending(session) { return this.suspending ? [] : Object.values(this.group(session).tasks).filter(t => !TERMINAL.has(t.status) && (!session.parentSessionId || t.parentSessionId === session.id)); }
   pendingDeliveries(session) { return Object.values(this.group(session).tasks).filter(task => task.parentSessionId === session.id && task.status === 'completed' && task.delivery && task.delivery.status !== 'integrated'); }
-  async wait(session, { taskIds, mode = 'all', timeoutMs = 30000, afterRevision, ignoreBlocked = false } = {}, signal) {
+  async wait(session, { taskIds, mode = 'all', timeoutMs = 30000, afterRevision, ignoreBlocked = false, ignoreDeliveries = false } = {}, signal) {
     const group = this.group(session);
     const owner = getRunContext()?.taskId;
     const ids = taskIds || Object.values(group.tasks).filter(task => !owner || task.parentSessionId === session.id).map(task => task.taskId);
     if (!Array.isArray(ids) || ids.some(id => !Object.hasOwn(group.tasks, id)) || !['all', 'any'].includes(mode)) throw new Error('无效等待目标');
     if (owner && ids.some(id => !this.isDescendant(group, group.tasks[id], owner))) throw new Error('只能等待自己的下属任务，不能等待祖先或同级');
-    const ready = () => !ids.length || this.pendingDeliveries(session).length > 0 || (mode === 'all' ? ids.every(id => TERMINAL.has(group.tasks[id].status)) : ids.some(id => TERMINAL.has(group.tasks[id].status))) || (!ignoreBlocked && ids.some(id => ['waiting_permission', 'waiting_input'].includes(group.tasks[id].status))) || (!owner && afterRevision != null && group.revision > afterRevision);
+    const ready = () => !ids.length || (!ignoreDeliveries && this.pendingDeliveries(session).length > 0) || (mode === 'all' ? ids.every(id => TERMINAL.has(group.tasks[id].status)) : ids.some(id => TERMINAL.has(group.tasks[id].status))) || (!ignoreBlocked && ids.some(id => ['waiting_permission', 'waiting_input'].includes(group.tasks[id].status))) || (!owner && afterRevision != null && group.revision > afterRevision);
     const execution = owner && this.executions.get(this.key(group.workspaceRoot, session.id));
     const yielded = !ready() && execution?.slotHeld;
     if (yielded) {

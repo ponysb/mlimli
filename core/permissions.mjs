@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { emit } from './events.mjs';
 import { getRunContext, assertAgentTool } from './run-context.mjs';
 import { agentDataDir, getWorkspaceRoot } from './paths.mjs';
+import { withOperationDeadline } from './operation-deadline.mjs';
 
 export const LEVEL_INFO = {
   L0: '只读',
@@ -149,7 +150,8 @@ function buildPreview(tool, args) {
  * 权限裁决。返回 {ok, reason, decision}。
  * - ok=false 时调用方应把拒绝原因作为工具结果回灌给模型。
  */
-export async function authorize({ session, tool, args, timeoutMs, allowRemember = true }) {
+export async function authorize({ session, tool, args, timeoutMs, allowRemember = true, signal }) {
+  signal?.throwIfAborted();
   try { assertAgentTool(tool, args); } catch (error) { return { ok: false, decision: 'blocked', reason: error.message }; }
   const level = tool.permission ?? 'L0';
   const argsStr = argsSummary(tool.name, args);
@@ -163,7 +165,7 @@ export async function authorize({ session, tool, args, timeoutMs, allowRemember 
   const cloudAuthorize = getRunContext()?.cloudAuthorize;
   if (typeof cloudAuthorize === 'function') {
     try {
-      const approved = await cloudAuthorize({ tool: tool.name, args, level });
+      const approved = await withOperationDeadline(signal, timeoutMs ?? 120000, '审批请求超时', approvalSignal => cloudAuthorize({ tool: tool.name, args, level, signal: approvalSignal }));
       return approved === true ? { ok: true, decision: 'allow' } : { ok: false, decision: 'blocked', reason: 'Cloud approval denied or expired' };
     } catch { return { ok: false, decision: 'blocked', reason: 'Cloud approval unavailable' }; }
   }
@@ -193,11 +195,15 @@ export async function authorize({ session, tool, args, timeoutMs, allowRemember 
     }, timeoutMs ?? 120000);
     pending.set(reqId, { resolve, timer, request, session, tool });
   });
+  const cancel = () => resolveRequest(reqId, 'cancelled', session.id);
+  signal?.addEventListener('abort', cancel, { once: true });
   emit('permission_request', {
     sessionId: session.id,
     request,
   });
-  const decision = await decisionP;
+  let decision;
+  try { decision = await decisionP; }
+  finally { signal?.removeEventListener('abort', cancel); }
   emit('permission_resolved', { sessionId: session.id, reqId, decision });
 
   if (decision === 'auto_all') return { ok: true, decision: 'auto' };

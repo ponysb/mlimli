@@ -8,29 +8,45 @@
 //   { type: 'done' }
 //   { type: 'error',          message }
 
+import { abortable } from './operation-deadline.mjs';
+
+async function* streamLines(body, signal) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let ended = false;
+  try {
+    while (!ended) {
+      const { done, value } = await abortable(signal, () => reader.read());
+      ended = done;
+      buf += decoder.decode(value, { stream: !done });
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).replace(/\r$/, '');
+        buf = buf.slice(idx + 1);
+        yield line;
+      }
+    }
+    if (buf) yield buf.replace(/\r$/, '');
+  } finally {
+    if (!ended) reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 /** 把 fetch Response（OpenAI 兼容 /chat/completions stream）解析为 StreamEvent 流 */
-export async function* parseOpenAIStream(res) {
+export async function* parseOpenAIStream(res, signal) {
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
+    const body = await abortable(signal, () => res.text());
     yield {
       type: "error",
       message: `LLM API ${res.status}: ${body.slice(0, 500)}`,
     };
     return;
   }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
   let metadataSent = false;
   let responseFinished = false;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-    let idx;
-    while ((idx = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, idx).replace(/\r$/, "");
-      buf = buf.slice(idx + 1);
+  for await (const line of streamLines(res.body, signal)) {
       if (line.startsWith(": mli-billing ")) {
         try {
           yield { type: "billing", ...JSON.parse(line.slice(14)) };
@@ -55,6 +71,7 @@ export async function* parseOpenAIStream(res) {
         yield {
           type: "error",
           message: json.error.message || String(json.error),
+          ...(json.error.code === 'context_length_exceeded' ? { code: json.error.code } : {}),
         };
         return;
       }
@@ -97,50 +114,42 @@ export async function* parseOpenAIStream(res) {
         responseFinished = true;
         yield { type: "done", reason: choice.finish_reason };
       }
-    }
   }
   yield { type: "done", reason: responseFinished ? undefined : "incomplete" };
 }
 
-async function* parseSse(res, mapEvent) {
+async function* parseSse(res, mapEvent, signal) {
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
+    const body = await abortable(signal, () => res.text());
     yield {
       type: "error",
       message: `LLM API ${res.status}: ${body.slice(0, 500)}`,
     };
     return;
   }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let split;
-    while ((split = buf.indexOf("\n\n")) >= 0) {
-      const frame = buf.slice(0, split);
-      buf = buf.slice(split + 2);
-      const data = frame
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trim())
-        .join("\n");
-      if (!data || data === "[DONE]") continue;
-      let json;
-      try {
-        json = JSON.parse(data);
-      } catch {
-        continue;
-      }
-      for (const event of mapEvent(json)) yield event;
+  const lines = streamLines(res.body, signal);
+  let frame = [];
+  const decode = () => {
+    const data = frame.join('\n');
+    frame = [];
+    if (!data || data === '[DONE]') return [];
+    let json;
+    try { json = JSON.parse(data); } catch { return []; }
+    return mapEvent(json);
+  };
+  for await (const line of lines) {
+    if (line.startsWith('data:')) frame.push(line.slice(5).trimStart());
+    if (line) continue;
+    for (const event of decode()) {
+      yield event;
+      if (event.type === 'done' || event.type === 'error') return;
     }
   }
+  yield* decode();
 }
 
 /** OpenAI Responses typed SSE -> unified StreamEvent. */
-export async function* parseResponsesStream(res) {
+export async function* parseResponsesStream(res, signal) {
   const started = new Set();
   const argsSeen = new Set();
   let responseFinished = false;
@@ -207,19 +216,19 @@ export async function* parseResponsesStream(res) {
             : "stop",
       });
     }
-    if (event.type === "error")
+    if (event.type === "error" || event.type === "response.failed")
       out.push({
         type: "error",
-        message:
-          event.message || event.error?.message || "Responses API 返回错误",
+        message: event.message || event.error?.message || event.response?.error?.message || "Responses API 返回错误",
+        code: event.code || event.error?.code || event.response?.error?.code,
       });
     return out;
-  });
+  }, signal);
   if (!responseFinished) yield { type: "done", reason: "incomplete" };
 }
 
 /** Anthropic Messages SSE -> unified StreamEvent. */
-export async function* parseAnthropicStream(res) {
+export async function* parseAnthropicStream(res, signal) {
   let inputTokens = 0,
     outputTokens = 0,
     cacheCreationTokens = 0,
@@ -290,13 +299,13 @@ export async function* parseAnthropicStream(res) {
         message: event.error?.message || "Anthropic API 返回错误",
       });
     return out;
-  });
+  }, signal);
   if (!responseFinished) yield { type: "done", reason: "incomplete" };
 }
 
 /** Google Gemini native generateContent SSE -> unified StreamEvent. */
-export async function* parseGeminiStream(res) {
-  const started = new Set();
+export async function* parseGeminiStream(res, signal) {
+  let nextCall = 0;
   let finished = false;
   yield* parseSse(res, (event) => {
     const out = [];
@@ -310,11 +319,8 @@ export async function* parseGeminiStream(res) {
     for (const part of event.candidates?.[0]?.content?.parts || []) {
       if (part.text) out.push({ type: 'text_delta', text: part.text });
       if (part.functionCall) {
-        const index = part.functionCall.name || String(started.size);
-        if (!started.has(index)) {
-          started.add(index);
-          out.push({ type: 'tool_start', index, id: index, name: part.functionCall.name || '' });
-        }
+        const index = nextCall++;
+        out.push({ type: 'tool_start', index, id: `call_${index}`, name: part.functionCall.name || '' });
         out.push({ type: 'tool_delta', index, argsChunk: JSON.stringify(part.functionCall.args || {}) });
         out.push({ type: 'tool_end', index });
       }
@@ -323,7 +329,7 @@ export async function* parseGeminiStream(res) {
     const reason = event.candidates?.[0]?.finishReason;
     if (reason) { finished = true; out.push({ type: 'done', reason: reason === 'STOP' ? 'stop' : String(reason).toLowerCase() }); }
     return out;
-  });
+  }, signal);
   if (!finished) yield { type: 'done', reason: 'incomplete' };
 }
 
@@ -332,23 +338,17 @@ export function assembleToolCalls(events) {
   const map = new Map();
   for (const e of events) {
     if (e.type === "tool_start") {
-      map.set(e.index, {
-        id: e.id || `call_${e.index}`,
-        name: e.name,
-        argsBuf: "",
-      });
+      const call = map.get(e.index) || { id: '', name: '', argsBuf: '' };
+      if (e.id) call.id = e.id;
+      if (e.name) call.name = e.name;
+      map.set(e.index, call);
     } else if (e.type === "tool_delta") {
-      const cur = map.get(e.index) ??
-        map.get(Math.min(...map.keys())) ?? {
-          id: `call_${e.index}`,
-          name: "",
-          argsBuf: "",
-        };
+      const cur = map.get(e.index) || { id: '', name: '', argsBuf: '' };
       cur.argsBuf += e.argsChunk;
       map.set(e.index, cur);
     }
   }
-  return [...map.values()].map((t) => {
+  return [...map.entries()].map(([index, t]) => {
     let args = {};
     try {
       args = t.argsBuf ? JSON.parse(t.argsBuf) : {};
@@ -357,7 +357,7 @@ export function assembleToolCalls(events) {
     } catch {
       args = { _raw: t.argsBuf };
     }
-    return { id: t.id, name: t.name, args };
+    return { id: t.id || `call_${index}`, name: t.name, args };
   });
 }
 

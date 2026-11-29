@@ -26,6 +26,7 @@ import { prepareToolOutput } from './tool-output.mjs';
 import { QualityProgress, deliveryVersion } from './quality-progress.mjs';
 import { saveTaskCheckpoint, taskRecoveryState, recoveryPrompt, recoveryActionIsReadOnly } from './task-checkpoint.mjs';
 import { isExplicitDesktopTask } from './desktop-policy.mjs';
+import { abortable, withOperationDeadline } from './operation-deadline.mjs';
 
 let loopConfig = { agent: {}, security: {} };
 export function setLoopConfig(c) { loopConfig = c; }
@@ -125,20 +126,32 @@ function emitAssistantText(session, text) {
 }
 
 /** 一轮对话：user 输入 → 循环 → turn_end */
-export async function runTurn(session, userText, attachments = [], { clientMessageId, queuedId, savedAttachments: queuedAttachments, resumeCheckpointId } = {}) {
+export async function runTurn(session, userText, attachments = [], options = {}) {
+  if (isRunning(session.id)) { emit('error', { sessionId: session.id, message: '该会话正在运行中' }); return; }
+  const ac = new AbortController();
+  aborts.set(session.id, ac);
+  try { return await runTurnWithContext(session, userText, attachments, options, ac); }
+  finally {
+    aborts.delete(session.id);
+    activeModelRequests.delete(session.id);
+    activeSteps.delete(session.id);
+  }
+}
+
+async function runTurnWithContext(session, userText, attachments, { clientMessageId, queuedId, savedAttachments: queuedAttachments, resumeCheckpointId }, ac) {
   const existing = getRunContext();
   const desktopIntentText = resumeCheckpointId !== undefined ? taskRecoveryState(session)?.goal || userText : userText;
   if (!existing?.userProfileSnapshot) {
     const snapshot = structuredClone(userProfileSnapshot());
-    return withRunContext(Object.freeze({ ...existing, userProfileSnapshot: snapshot, desktopTaskExplicit: isExplicitDesktopTask(desktopIntentText) }), () => runTurn(session, userText, attachments, { clientMessageId, queuedId, savedAttachments: queuedAttachments, resumeCheckpointId }));
+    return withRunContext(Object.freeze({ ...existing, userProfileSnapshot: snapshot, desktopTaskExplicit: isExplicitDesktopTask(desktopIntentText) }), () => runTurnWithContext(session, userText, attachments, { clientMessageId, queuedId, savedAttachments: queuedAttachments, resumeCheckpointId }, ac));
   }
   const parent = getRunContext();
   let memorySnapshot = { body: '', ids: [] };
   let teamMemorySnapshot = { body: '', ids: [], organizationId: null };
   try { memorySnapshot = createMemorySnapshot(userText); recordMemoryRecall(memorySnapshot); }
   catch (error) { emit('memory_warning', { sessionId: session.id, message: error.message }); }
-  try { teamMemorySnapshot = await createTeamMemorySnapshot(userText); }
-  catch (error) { emit('memory_warning', { sessionId: session.id, message: `团队记忆加载失败：${error.message}` }); }
+  try { teamMemorySnapshot = await abortable(ac.signal, () => createTeamMemorySnapshot(userText)); }
+  catch (error) { if (!ac.signal.aborted) emit('memory_warning', { sessionId: session.id, message: `团队记忆加载失败：${error.message}` }); }
   const usageRecords = [];
   const recordUsage = parent?.recordUsage;
   const selectedMcpServers = selectedMcpReferences(resumeCheckpointId !== undefined ? taskRecoveryState(session)?.goal || userText : userText);
@@ -152,27 +165,25 @@ export async function runTurn(session, userText, attachments = [], { clientMessa
         metrics: { promptTokens, completionTokens, cacheReadTokens, totalMs, estimatedTokens } });
       emit('session_statistics', { sessionId: session.id, statistics: sessionStatistics(session.chain()) });
     } });
-  return withRunContext(context, () => runBoundTurn(session, userText, attachments, { clientMessageId, queuedId, savedAttachments: queuedAttachments, resumeCheckpointId }));
+  return withRunContext(context, () => runBoundTurn(session, userText, attachments, { clientMessageId, queuedId, savedAttachments: queuedAttachments, resumeCheckpointId }, ac));
 }
 
-async function runBoundTurn(session, userText, attachments = [], { clientMessageId, queuedId, savedAttachments: queuedAttachments, resumeCheckpointId } = {}) {
+async function runBoundTurn(session, userText, attachments, { clientMessageId, queuedId, savedAttachments: queuedAttachments, resumeCheckpointId }, ac) {
   const context = getRunContext();
   const cfg = context?.config || loopConfig;
   const contextWindow = context?.modelSelection?.model?.contextWindow || cfg.provider?.contextWindow || 128000;
   const sessionId = session.id;
-  if (isRunning(sessionId)) { emit('error', { sessionId, message: '该会话正在运行中' }); return; }
-
   const recovery = resumeCheckpointId !== undefined ? taskRecoveryState(session) : null;
   if (recovery && (!recovery.available || recovery.checkpointId !== resumeCheckpointId)) throw new Error('检查点已改变或任务无需恢复，请重新加载会话');
   const slash = expandSlash(recovery?.goal || userText);
-  if (slash.kind === 'handler') {
-    const result = await executeSlashCommand(slash, session);
-    session.append({ type: 'message', role: 'user', content: userText });
+  if (slash.kind === 'handler' && !ac.signal.aborted) {
+    const result = await executeSlashCommand(slash, session, { signal: ac.signal });
+    session.append({ type: 'message', role: 'user', content: userText, queuedId });
     emitAssistantText(session, result.content);
     return;
   }
-  if (slash.kind === 'help' && !attachments.length && !queuedAttachments?.length) {
-    const entry = session.append({ type: 'message', role: 'user', content: userText, clientMessageId: String(clientMessageId || '').slice(0, 80) || undefined });
+  if (slash.kind === 'help' && !ac.signal.aborted && !attachments.length && !queuedAttachments?.length) {
+    const entry = session.append({ type: 'message', role: 'user', content: userText, queuedId, clientMessageId: String(clientMessageId || '').slice(0, 80) || undefined });
     session.touchIndex();
     emit('user_message', { sessionId, text: userText, entry });
     emitAssistantText(session, slash.text);
@@ -183,8 +194,6 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
 
   const savedAttachments = queuedAttachments || session.saveAttachments(attachments);
   const userContent = savedAttachments.length ? [{ type: 'text', text: rawPrompt }, ...savedAttachments] : rawPrompt;
-  const ac = new AbortController();
-  aborts.set(sessionId, ac);
   const signal = ac.signal;
   const turnId = recovery?.turnId || runId();
   const turnStartedAt = Date.now() - (recovery?.activeDurationMs || 0);
@@ -205,6 +214,7 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
   const control = new RunControl({ config: cfg, maxSteps: stepLimit, maxDurationMs: durationLimit, startedAt: turnStartedAt });
   let wrapUpNotified = false, incompleteResponses = 0, responseWarning = '';
   let effectiveContextWindow = contextWindow, contextRecoveries = 0, forceContextCompaction = false;
+  let stalePreparations = 0;
   const remainingDuration = durationLimit === null ? null : durationLimit - (recovery?.activeDurationMs || 0);
   if (remainingDuration !== null && remainingDuration <= 0) { expired = true; ac.abort(); }
   const cancelDeadline = runDeadline(() => { expired = true; ac.abort(); }, remainingDuration === null ? null : Math.max(1, remainingDuration));
@@ -256,16 +266,6 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
     emit('turn_end', { sessionId, turnId, reason, summary, durationMs, stepCount, toolCount, billing: taskUsage, error: turnError || undefined, errorDetails: turnErrorDetails || undefined });
   };
 
-  if (recovery) {
-    session.append({ type: 'turn_resume', turnId, checkpointId: recovery.checkpointId });
-    session.append({ type: 'runtime_notice', turnId, kind: 'task_recovery', text: '从检查点恢复，先核对真实状态，未自动重放旧工具调用' });
-  } else {
-    const userEntry = session.append({ type: 'message', role: 'user', content: userContent, turnId, queuedId, clientMessageId: String(clientMessageId || '').slice(0, 80) || undefined });
-    session.append({ type: 'turn_start', turnId, prompt: promptText, startedAt: turnStartedAt });
-    session.touchIndex();
-    emit('user_message', { sessionId, text: rawPrompt, entry: userEntry, turnId, startedAt: turnStartedAt });
-  }
-
   const injectAdjustments = () => {
     const queued = session.queued().filter((entry) => entry.mode === 'adjust');
     for (const item of queued) {
@@ -276,14 +276,22 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
     if (queued.length) session.touchIndex();
     return queued.length;
   };
-
-  await new Promise((resolve) => setImmediate(resolve));
   try {
+    if (recovery) {
+      session.append({ type: 'turn_resume', turnId, checkpointId: recovery.checkpointId });
+      session.append({ type: 'runtime_notice', turnId, kind: 'task_recovery', text: '从检查点恢复，先核对真实状态，未自动重放旧工具调用' });
+    } else {
+      const userEntry = session.append({ type: 'message', role: 'user', content: userContent, turnId, queuedId, clientMessageId: String(clientMessageId || '').slice(0, 80) || undefined });
+      session.append({ type: 'turn_start', turnId, prompt: promptText, startedAt: turnStartedAt });
+      session.touchIndex();
+      emit('user_message', { sessionId, text: rawPrompt, entry: userEntry, turnId, startedAt: turnStartedAt });
+    }
+    await new Promise((resolve) => setImmediate(resolve));
     beforeFiles = recovery?.baseline ? new Map(recovery.baseline.map(item => [item.path, item])) : context?.readOnly ? new Map() : workspaceSnapshot();
     if (recovery?.baselineRoot && context?.executionRoot && !sameExecutionRoot(recovery.baselineRoot, context.executionRoot)) throw new Error('检查点工作目录已改变，不能沿用旧文件和验收证据；请在原目录恢复');
     if (!recovery) checkpoint({ baseline: [...beforeFiles.values()].map(({ lines, ...record }) => record) });
-    for (let step = stepCount; !signal.aborted; step++) {
-      if (signal.aborted) break;
+    while (!signal.aborted) {
+      const step = stepCount;
       if (stepLimit !== null && step >= stepLimit) { finish('max_steps'); return; }
       agentManager.consume(session);
 
@@ -304,10 +312,31 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
       // changing system suffix breaks prefix caching before any conversation tokens.
       // This transient message is never persisted as a user instruction or history.
       const runtimeContext = [runStatePrompt(runState), recovery ? recoveryPrompt(recovery, context?.executionRoot || '.') : '', progressUpdates.prompt()].filter(Boolean).join('\n\n');
-      const preparedContext = await prepareModelContext(session, {
-        contextWindow: effectiveContextWindow, compactAtPercent: cfg.agent?.compactAtPercent ?? 75,
-      }, { signal, force: forceContextCompaction, system, runtimeContext, tools, sessionId });
-      if (preparedContext.stale) continue;
+      const compactionController = new AbortController();
+      const abortPreparation = () => compactionController.abort(signal.reason);
+      if (signal.aborted) abortPreparation();
+      else signal.addEventListener('abort', abortPreparation, { once: true });
+      const preparation = { controller: compactionController, adjustmentRequested: false };
+      activeModelRequests.set(sessionId, preparation);
+      let preparedContext;
+      try {
+        preparedContext = await prepareModelContext(session, {
+          contextWindow: effectiveContextWindow, compactAtPercent: cfg.agent?.compactAtPercent ?? 75,
+        }, { signal: compactionController.signal, force: forceContextCompaction,
+          timeoutMs: cfg.agent?.compactionTimeoutMs, system, runtimeContext, tools, sessionId });
+      } catch (error) {
+        if (signal.aborted || !preparation.adjustmentRequested) throw error;
+      } finally {
+        signal.removeEventListener('abort', abortPreparation);
+        activeModelRequests.delete(sessionId);
+      }
+      if (!preparedContext || preparedContext.stale) {
+        if (preparation.adjustmentRequested) { stalePreparations = 0; continue; }
+        if (++stalePreparations >= 3) throw Object.assign(new Error('准备上下文时会话持续变化，请继续任务以使用最新历史。'), { code: 'CONTEXT_COMPACTION_FAILED' });
+        continue;
+      }
+      stalePreparations = 0;
+      if (signal.aborted) break;
       forceContextCompaction = false;
       const { messages, budget: requestContext } = preparedContext;
       // Notify the UI with the exact message window selected for the next model request.
@@ -337,7 +366,7 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
       }
       let adjusted = false, contextRetry = false;
       try {
-        for await (const e of chat({ messages, system, runtimeContext, tools, signal: modelController.signal, sessionId, step })) {
+        for await (const e of chat({ messages, system, runtimeContext, tools, timeoutMs: cfg.agent?.modelIdleTimeoutMs, signal: modelController.signal, sessionId, step })) {
           events.push(e);
           if (e.type === 'text_delta') { text += e.text; activeStep.text = text; emit('text_delta', { sessionId, turnId, step, text: e.text }); }
           else if (e.type === 'thinking_delta') { thinking += e.text; activeStep.thinking = thinking; emit('thinking_delta', { sessionId, turnId, step, text: e.text }); }
@@ -356,12 +385,14 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
             throw error;
           }
           const reported = error.details?.contextBudget || contextOverflow(error) || {};
-          const ratio = reported.requestedTokens ? Math.min(0.8, reported.contextWindow / reported.requestedTokens * 0.8) : 0.7;
+          const ratio = reported.contextWindow > 0 && reported.requestedTokens > 0 ? Math.min(0.8, reported.contextWindow / reported.requestedTokens * 0.8) : 0.7;
           effectiveContextWindow = Math.floor(Math.min(effectiveContextWindow, reported.contextWindow || effectiveContextWindow) * ratio);
           contextRecoveries++;
           forceContextCompaction = true;
           contextRetry = true;
           emit('status', { sessionId, text: '模型报告上下文超限，正在缩小预算并压缩历史后恢复' });
+        } else if (!adjusted && !signal.aborted && ['MODEL_IDLE_TIMEOUT', 'MODEL_STREAM_INTERRUPTED'].includes(error.code)) {
+          events.push({ type: 'done', reason: 'incomplete' });
         } else if (!adjusted) throw error;
       } finally {
         signal.removeEventListener('abort', abortModel);
@@ -387,21 +418,13 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
       }
 
       const toolCalls = assembleToolCalls(events);
-      const outputIncomplete = events.some(e => e.type === 'done' && ['length', 'max_tokens', 'incomplete'].includes(e.reason));
-      const invalidArguments = toolCalls.some(call => Object.hasOwn(call.args, '_raw'));
-      if (text || toolCalls.length) {
-        session.append({ type: 'message', role: 'assistant', text, toolCalls, turnId, step });
-        session.touchIndex();
-      }
-      if (text.trim()) lastAssistantText = text;
-
+      const done = events.filter(event => event.type === 'done');
+      const outputIncomplete = !done.length || done.some(e => ['length', 'max_tokens', 'incomplete', 'content_filter', 'malformed_function_call'].includes(e.reason)) || (!toolCalls.length && (!text.trim() || done.some(e => ['tool_calls', 'tool_use', 'function_call'].includes(e.reason))));
+      const invalidArguments = new Set(toolCalls.map(call => call.id)).size !== toolCalls.length ||
+        toolCalls.some(call => !call.name || Object.hasOwn(call.args, '_raw'));
       if (outputIncomplete || invalidArguments) {
         incompleteResponses++;
-        responseWarning = '上一条模型响应被截断或工具参数 JSON 不完整，本条中的工具均未执行。请缩短单次输出并重新发送完整合法调用，不重复假定已完成的副作用。';
-        for (const call of toolCalls) {
-          session.append({ type: 'message', role: 'tool', toolCallId: call.id, content: responseWarning, status: 'error', turnId, step });
-          session.append({ type: 'tool_end', name: call.name, callId: call.id, content: responseWarning, status: 'error', turnId, step, errorDetails: { stage: 'model_output', name: 'IncompleteModelOutput' } });
-        }
+        responseWarning = '上一条模型响应被截断、为空或工具参数 JSON 不完整，本条中的工具均未执行。请缩短单次输出并重新发送完整合法调用，不重复假定已完成的副作用。';
         session.append({ type: 'step_end', turnId, step, text, thinking, status: 'model_output_incomplete', startedAt: stepStartedAt, finishedAt: Date.now() });
         activeStep = null; activeSteps.delete(sessionId);
         session.append({ type: 'runtime_notice', turnId, kind: 'model_output_incomplete', text: responseWarning });
@@ -410,6 +433,9 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
         continue;
       }
       incompleteResponses = 0; responseWarning = '';
+      session.append({ type: 'message', role: 'assistant', text, toolCalls, turnId, step });
+      session.touchIndex();
+      if (text.trim()) lastAssistantText = text;
       progressUpdates.observe(text, toolCalls.length);
 
       if (!toolCalls.length) {
@@ -472,19 +498,38 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
       }
 
       let adjustedAfterTool = false;
-      for (const [callIndex, call] of toolCalls.entries()) {
-        if (signal.aborted) break;
-        if (session.queued().some(item => item.mode === 'adjust')) {
-          adjustedAfterTool = true;
-          const finishedAt = Date.now();
-          for (const skipped of toolCalls.slice(callIndex)) {
-            const content = '[因用户立即调整，工具未执行]';
-            session.append({ type: 'message', role: 'tool', toolCallId: skipped.id, content, status: 'adjusted', turnId, step });
-            session.append({ type: 'tool_end', turnId, step, callId: skipped.id, name: skipped.name, status: 'adjusted', content, finishedAt, durationMs: 0 });
-            emit('tool_result', { sessionId, turnId, step, callId: skipped.id, name: skipped.name, status: 'adjusted', content, finishedAt, durationMs: 0 });
-          }
-          break;
+      const skipCalls = (calls, status, content) => {
+        const finishedAt = Date.now();
+        for (const call of calls) {
+          session.append({ type: 'message', role: 'tool', toolCallId: call.id, content, status, turnId, step });
+          session.append({ type: 'tool_end', turnId, step, callId: call.id, name: call.name, content, status, finishedAt, durationMs: 0 });
+          emit('tool_result', { sessionId, turnId, step, callId: call.id, name: call.name, content, status, finishedAt, durationMs: 0 });
         }
+      };
+      const observeTool = (tool, call, result, callIndex) => {
+        if (signal.aborted) return false;
+        const notice = control.observe(tool, call.args, result);
+        if (!notice) return false;
+        session.append({ type: 'runtime_notice', turnId, ...notice });
+        emit('status', { sessionId, text: notice.text });
+        if (!notice.pause) return false;
+        skipCalls(toolCalls.slice(callIndex + 1), 'skipped', '[因连续重复失败暂停，工具未执行]');
+        lastAssistantText = notice.text;
+        finish('stalled');
+        return true;
+      };
+      const interrupted = callIndex => {
+        if (signal.aborted) {
+          skipCalls(toolCalls.slice(callIndex), 'skipped', '[任务已停止，工具未执行]');
+          return true;
+        }
+        if (!session.queued().some(item => item.mode === 'adjust')) return false;
+        adjustedAfterTool = true;
+        skipCalls(toolCalls.slice(callIndex), 'adjusted', '[因用户立即调整，工具未执行]');
+        return true;
+      };
+      for (const [callIndex, call] of toolCalls.entries()) {
+        if (interrupted(callIndex)) break;
         toolCount += 1;
         const toolStartedAt = Date.now();
         session.append({
@@ -501,21 +546,35 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
           session.append({ type: 'message', role: 'tool', toolCallId: call.id, content: msg, status: 'error', errorDetails, turnId, step });
           session.append({ type: 'tool_end', turnId, step, callId: call.id, name: call.name, status: 'error', content: msg, errorDetails, startedAt: toolStartedAt, finishedAt, durationMs: finishedAt - toolStartedAt });
           emit('tool_result', { sessionId, turnId, step, callId: call.id, name: call.name, status: 'error', content: msg, errorDetails, finishedAt, durationMs: finishedAt - toolStartedAt });
+          if (observeTool({ name: call.name }, call, { status: 'error', content: msg }, callIndex)) return;
           continue;
         }
 
         let vetoed = null;
         if (phase === 'reconciling' && recovery?.unknownActions.length && (tool.permission !== 'L0' || recovery.unknownActions.some(action => action.name === call.name && !recoveryActionIsReadOnly(action.name)))) vetoed = '恢复检查尚未完成：先使用读取/状态工具核对真实状态，再决定是否继续产生副作用。';
-        for (const h of getHooks().authorize_tool_call) {
-          try {
-            const r = await h({ session, tool, args: call.args, name: call.name });
-            if (r === false) vetoed = `被插件钩子 authorize_tool_call 拦截`;
-          } catch (err) { vetoed = `插件钩子异常：${err.message}`; }
-          if (vetoed) break;
-        }
+        const hookTimeoutMs = cfg.agent?.toolHookTimeoutMs ?? 10000;
+        try {
+          if (!vetoed && getHooks().authorize_tool_call.length) await withOperationDeadline(signal, hookTimeoutMs, '插件授权钩子超时', async hookSignal => {
+            for (const hook of getHooks().authorize_tool_call) {
+              hookSignal.throwIfAborted();
+              if (await hook({ session, tool, args: call.args, name: call.name, signal: hookSignal }) === false) {
+                vetoed = '被插件钩子 authorize_tool_call 拦截';
+                break;
+              }
+            }
+          });
+        } catch (error) { vetoed = `插件钩子异常：${error.message}`; }
+        if (interrupted(callIndex)) break;
 
         let perm = { ok: true, decision: 'auto' };
-        if (!vetoed) perm = await authorize({ session, tool, args: call.args, timeoutMs: cfg.security?.permissionTimeoutMs });
+        if (!vetoed) {
+          try {
+            perm = await authorize({ session, tool, args: call.args, timeoutMs: cfg.security?.permissionTimeoutMs, signal });
+          } catch (error) {
+            if (!signal.aborted) throw error;
+          }
+        }
+        if (interrupted(callIndex)) break;
         if (vetoed || !perm.ok) {
           const reason = vetoed ?? perm.reason ?? '权限拒绝';
           const errorDetails = { stage: 'tool_authorization', name: 'PermissionDenied', message: reason, decision: perm.decision, tool: call.name, args: call.args };
@@ -523,6 +582,7 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
           session.append({ type: 'message', role: 'tool', toolCallId: call.id, content: `[权限拒绝] ${reason}`, status: 'denied', errorDetails, turnId, step });
           session.append({ type: 'tool_end', turnId, step, callId: call.id, name: call.name, status: 'denied', content: reason, errorDetails, decision: perm.decision, startedAt: toolStartedAt, finishedAt, durationMs: finishedAt - toolStartedAt });
           emit('tool_result', { sessionId, turnId, step, callId: call.id, name: call.name, status: 'denied', content: reason, errorDetails, decision: perm.decision, finishedAt, durationMs: finishedAt - toolStartedAt });
+          if (observeTool(tool, call, { status: 'denied', content: reason }, callIndex)) return;
           continue;
         }
 
@@ -533,20 +593,27 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
             session, signal, callId: call.id,
             timeoutMs: cfg.agent?.toolTimeoutMs ?? 60000,
           });
-          for (const h of getHooks().process_tool_result) {
-            try { result = (await h({ session, tool, args: call.args, result, signal })) ?? result; } catch { /* 钩子异常不影响结果 */ }
-          }
         } catch (err) {
           const code = err.code || err.cause?.code || '';
-          result = { content: `[工具异常] ${err.message}`, status: 'error', ...(call.name === 'bash' && ['SANDBOX_UNAVAILABLE', 'SANDBOX_BUSY'].includes(code) ? { canRetryWithoutSandbox: true } : {}), errorDetails: { stage: 'tool_execution', name: err.name || 'Error', message: err.message, code, cause: err.cause?.message || '', tool: call.name, args: call.args } };
+          const outcomeUnknown = signal.aborted || code === 'TOOL_TIMEOUT';
+          result = { content: `[工具异常] ${err.message}${outcomeUnknown ? '\n操作可能已产生副作用，请先核对实际状态。' : ''}`, status: 'error', outcomeUnknown, ...(call.name === 'bash' && ['SANDBOX_UNAVAILABLE', 'SANDBOX_BUSY'].includes(code) ? { canRetryWithoutSandbox: true } : {}), errorDetails: { stage: 'tool_execution', name: err.name || 'Error', message: err.message, code, cause: err.cause?.message || '', tool: call.name, args: call.args } };
         }
 
-        const mediaSources = normalizeMedia(result);
-        const downloaded = [];
-        for (const source of mediaSources) downloaded.push({ ...source, dataUrl: await mediaDataUrl(source.dataUrl || source.url, signal) });
-        const media = downloaded.length ? session.saveAttachments(downloaded, { imagesOnly: false }) : [];
+        if (!result.outcomeUnknown && getHooks().process_tool_result.length) {
+          try {
+            result = await withOperationDeadline(signal, hookTimeoutMs, '插件结果钩子超时', async hookSignal => {
+              let processed = result;
+              for (const hook of getHooks().process_tool_result) {
+                hookSignal.throwIfAborted();
+                try { processed = (await hook({ session, tool, args: call.args, result: processed, signal: hookSignal })) ?? processed; } catch { /* 钩子异常不影响结果 */ }
+              }
+              return processed;
+            });
+          } catch { /* 超时或停止时保留原工具结果 */ }
+        }
+        const { media, warnings } = await saveToolMedia(session, result, signal, cfg.agent?.toolMediaTimeoutMs);
         const prepared = prepareToolOutput(session, result, { turnId, maxChars: cfg.agent?.runControl?.maxToolOutputChars });
-        const modelPayload = prepared.content;
+        const modelPayload = [prepared.content, ...warnings].join('\n');
         const finishedAt = Date.now();
         const status = result.status ?? 'ok';
         session.append({
@@ -555,13 +622,12 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
         });
         session.append({
           type: 'tool_end', turnId, step, callId: call.id, name: call.name,
-          status, decision: perm.decision, content: modelPayload, output: prepared.output, toolState: prepared.state, errorDetails: result.errorDetails, ui: result.ui, media,
+          status, decision: perm.decision, content: modelPayload, output: prepared.output, toolState: prepared.state, errorDetails: result.errorDetails, outcomeUnknown: result.outcomeUnknown, ui: result.ui, media,
           ...(tool.plugin === 'core' && ['set_task_plan','verify_artifact','verify_browser','verify_document','verify_media','bash'].includes(tool.name) ? {taskContract:result.taskContract,verification:result.verification} : {}),
           ...(tool.plugin === 'ffmpeg' && tool.name === 'ffmpeg_probe' ? {verification:result.verification} : {}),
           ...(tool.plugin === 'core' && tool.name === 'bash' ? {exitCode:result.exitCode,command:result.command,testEvidence:result.testEvidence,canRetryWithoutSandbox:result.canRetryWithoutSandbox === true,sandbox:result.sandbox} : {}),
           startedAt: toolStartedAt, finishedAt, durationMs: finishedAt - toolStartedAt,
         });
-        const notice = control.observe(tool, call.args, result);
         if (phase === 'reconciling' && status === 'ok' && tool.permission === 'L0' && !/memor|history/i.test(tool.name)) {
           phase = 'working';
           session.append({ type: 'runtime_notice', turnId, kind: 'recovery_state_read', text: '已读取恢复后的实际状态；未完成操作仍须逐项核对，读取成功不证明外部副作用未发生' });
@@ -569,10 +635,6 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
         const handle = result.jobId ?? result.job_id;
         checkpoint({ phase, inFlight: null, lastTool: { callId: call.id, name: call.name, status },
           ...(typeof handle === 'string' || typeof handle === 'number' ? { externalHandle: { tool: call.name, jobId: String(handle).slice(0, 300) } } : {}) });
-        if (notice) {
-          session.append({ type: 'runtime_notice', turnId, ...notice });
-          emit('status', { sessionId, text: notice.text });
-        }
         session.touchIndex();
         emit('tool_result', {
           sessionId, turnId, step, callId: call.id, name: call.name,
@@ -580,19 +642,13 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
           image: result.image, video: result.video, media, ui: result.ui, errorDetails: result.errorDetails, canRetryWithoutSandbox: result.canRetryWithoutSandbox === true, sandbox: result.sandbox,
           finishedAt, durationMs: finishedAt - toolStartedAt,
         });
-        if (notice?.pause) {
-          // Close every sibling call without executing it, preserving protocol
-          // pairing and ensuring a stalled batch cannot perform more side effects.
-          for (const skipped of toolCalls.slice(callIndex + 1)) {
-            const content = '[因连续重复失败暂停，工具未执行]';
-            session.append({ type: 'message', role: 'tool', toolCallId: skipped.id, content, status: 'skipped', turnId, step });
-            session.append({ type: 'tool_end', turnId, step, callId: skipped.id, name: skipped.name, content, status: 'skipped', finishedAt, durationMs: 0 });
-            emit('tool_result', { sessionId, turnId, step, callId: skipped.id, name: skipped.name, content, status: 'skipped', finishedAt, durationMs: 0 });
-          }
-          lastAssistantText = notice.text;
-          finish('stalled');
+        if (!signal.aborted && result.outcomeUnknown && !recoveryActionIsReadOnly(call.name)) {
+          skipCalls(toolCalls.slice(callIndex + 1), 'skipped', '[上一项操作结果未知，工具未执行]');
+          lastAssistantText = '工具执行超时，操作可能已生效。已保存检查点，继续前需核对实际状态。';
+          finish('needs_validation');
           return;
         }
+        if (observeTool(tool, call, result, callIndex)) return;
       }
       session.append({
         type: 'step_end', turnId, step, text, thinking,
@@ -621,18 +677,44 @@ async function runBoundTurn(session, userText, attachments = [], { clientMessage
       if (context?.taskId) { const group = agentManager.group(session); agentManager.stopDescendants(group, group.tasks[context.taskId]); }
       else agentManager.stop(sessionId, context?.sessionStorageRoot);
     }
-    aborts.delete(sessionId);
-    activeModelRequests.delete(sessionId);
-    activeSteps.delete(sessionId);
     if (!ended) finish(signal.aborted ? (expired ? 'budget_exceeded' : 'aborted') : 'done');
   }
 }
 
 function normalizeMedia(result = {}) {
-  const rows = Array.isArray(result.media) ? result.media : [];
+  const rows = Array.isArray(result.media) ? result.media.filter(item => item && typeof item === 'object') : [];
   for (const [type, value] of [['image', result.image], ['video', result.video], ['audio', result.audio]]) if (value) rows.push({ type, dataUrl: value, name: result.ui?.title });
   if (result.ui?.dataUrl || result.ui?.url) rows.push({ type: result.ui.kind, dataUrl: result.ui.dataUrl, url: result.ui.url, name: result.ui.title });
   return rows.filter((item, index) => (item.dataUrl || item.url) && rows.findIndex((other) => (other.dataUrl || other.url) === (item.dataUrl || item.url)) === index).slice(0, 6).map((item, index) => ({ ...item, name: item.name || `生成媒体 ${index + 1}` }));
+}
+
+async function saveToolMedia(session, result, signal, timeoutMs = 30000) {
+  const sources = normalizeMedia(result);
+  const media = [], warnings = [];
+  if (!sources.length || signal.aborted) return { media, warnings };
+  const warn = text => {
+    const message = clip(text, 500);
+    warnings.push(`[工具媒体] ${message}`);
+    emit('status', { sessionId: session.id, text: message });
+  };
+  try {
+    await withOperationDeadline(signal, timeoutMs, '下载工具媒体超时', async downloadSignal => {
+      for (const source of sources) {
+        downloadSignal.throwIfAborted();
+        try {
+          const dataUrl = await mediaDataUrl(source.dataUrl || source.url, downloadSignal);
+          downloadSignal.throwIfAborted();
+          media.push(...session.saveAttachments([{ ...source, dataUrl }], { imagesOnly: false }));
+        } catch (error) {
+          downloadSignal.throwIfAborted();
+          warn(`工具媒体保存失败：${error.message}`);
+        }
+      }
+    });
+  } catch (error) {
+    if (!signal.aborted) warn(error.message);
+  }
+  return { media, warnings };
 }
 
 async function mediaDataUrl(value, signal) {

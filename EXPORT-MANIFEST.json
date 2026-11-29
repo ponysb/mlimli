@@ -129,8 +129,8 @@
     },
     {
       "path": "config.example.json",
-      "bytes": 1782,
-      "sha256": "41f21ced579b3bdb62a6af678902dd6998e7046bd9c3dd05434b69d07f277695"
+      "bytes": 1915,
+      "sha256": "bd29b5e35ef7723ac82b10d77b79a7af24d14d83b2bc68b2ca6073e6f3e818fd"
     },
     {
       "path": "core/account.mjs",
@@ -154,8 +154,8 @@
     },
     {
       "path": "core/agent-manager.mjs",
-      "bytes": 42329,
-      "sha256": "b1f2f05e1ed756f2d892b15c80758a6833c21036ca2ab2e76ca273bc2b947306"
+      "bytes": 42378,
+      "sha256": "fc58f7ce3c4e7c9c18b711da655c2d00b2b6985d5f63c1ecae19037e94cf8b7e"
     },
     {
       "path": "core/agent-profiles.mjs",
@@ -274,8 +274,8 @@
     },
     {
       "path": "core/compact.mjs",
-      "bytes": 10863,
-      "sha256": "f3896306852caa7990695135986a57306fe5b28a78ef98665a882237587eac93"
+      "bytes": 13044,
+      "sha256": "d3887b5e8799a5078873f532fdacb29b8fed7a69025a524367bcf87aa62078f4"
     },
     {
       "path": "core/composer-references.mjs",
@@ -284,8 +284,8 @@
     },
     {
       "path": "core/context-budget.mjs",
-      "bytes": 3400,
-      "sha256": "12a7550d16e31a1547849996969c082f529f865887daa9c06c853a2b6a529b5f"
+      "bytes": 3635,
+      "sha256": "27456535d8e44da4ab51c389c987825388305334dca4b3fa4f893d6edb73f23f"
     },
     {
       "path": "core/credential-scripts.mjs",
@@ -374,8 +374,8 @@
     },
     {
       "path": "core/llm.mjs",
-      "bytes": 48472,
-      "sha256": "e7fd505acadcbacc0096c27c80f89ba548864a97e223204a6bbc866f76fe00fc"
+      "bytes": 50040,
+      "sha256": "6f6f7f4882cdc675fca20573119fb595ce3004faeaa5bd17c9e7695c883143d9"
     },
     {
       "path": "core/local-api-security.mjs",
@@ -394,8 +394,8 @@
     },
     {
       "path": "core/loop.mjs",
-      "bytes": 42980,
-      "sha256": "c60b04457838731b54d57d6388aa9e9d8845441cb563596d6f1cf1315b185c72"
+      "bytes": 47280,
+      "sha256": "5527ad96a525abbdc9d83a738e9d703241ea9a36532b7650d4b52679919e2418"
     },
     {
       "path": "core/lsp.mjs",
@@ -493,14 +493,19 @@
       "sha256": "7be88c533e36d3ec18a0e9aa39cc77e9ffe1b10dc2df53e8d4b6770530f7f62c"
     },
     {
+      "path": "core/operation-deadline.mjs",
+      "bytes": 1521,
+      "sha256": "71ab592c90356d90463f759a37d90e18ef6a0950438554ce820f0ee4cbc95d8c"
+    },
+    {
       "path": "core/paths.mjs",
       "bytes": 8500,
       "sha256": "e146ab8b65ab8e0cf3f99e57fab6ce9c5c91f13cfc0fef46ec6813d628acb0c9"
     },
     {
       "path": "core/permissions.mjs",
-      "bytes": 11577,
-      "sha256": "583c671f8eafd5bc472fad63ef407754dd46150c8799dbb49fa203c97b93939b"
+      "bytes": 12005,
+      "sha256": "1c02e33096945c2b46da3d6e5542bf15ddc14afd1119abac64829416f969438f"
     },
     {
       "path": "core/pi-adapter.mjs",
@@ -534,8 +539,8 @@
     },
     {
       "path": "core/plugins.mjs",
-      "bytes": 23847,
-      "sha256": "d9576266e3be8894875c3ec17f22ad71ec6ee140c3d0a4d26570d1b3d0261b3b"
+      "bytes": 24285,
+      "sha256": "3719d0808d8f47eda5ed9a07acadd23ecc69a3d6c17863b2cfada58d147c51f5"
     },
     {
       "path": "core/process-tree.mjs",
@@ -599,8 +604,8 @@
     },
     {
       "path": "core/runtime.mjs",
-      "bytes": 20459,
-      "sha256": "4b08ec7e75a276f1cd4f11c802d17b73024bf883542fdac7612e7096ec83d097"
+      "bytes": 20903,
+      "sha256": "00f494cf54bbc728bf4bb9a550cd0b2734659612da5400d1f12ce6919552101a"
     },
     {
       "path": "core/sandbox-broker-worker.mjs",
@@ -669,8 +674,8 @@
     },
     {
       "path": "core/session.mjs",
-      "bytes": 33918,
-      "sha256": "54d4666205d0537fafb792515e159026f6c2996ef71ba72072df2171b2a43080"
+      "bytes": 34126,
+      "sha256": "441e9aa7ba5617ef0deabb7550abbfc41ab2d3838d1619b0731a423fc4382175"
     },
     {
       "path": "core/speech-download.mjs",
@@ -729,8 +734,8 @@
     },
     {
       "path": "core/stream.mjs",
-      "bytes": 22431,
-      "sha256": "c59b24dcecacc4beb90398a77b6886b4a221fc1025be4322ad5732327405daa0"
+      "bytes": 22814,
+      "sha256": "bf533524dd8c77d197ec0c9592f3b2bed55f948b6d9385d937a12138f9b77974"
     },
     {
       "path": "core/swarm-capacity.mjs",
@@ -754,8 +759,8 @@
     },
     {
       "path": "core/task-checkpoint.mjs",
-      "bytes": 3807,
-      "sha256": "f00a60a6db8e1ba593366d62dfc4e527d8ae709d1a9709a673f187cc44cf32a4"
+      "bytes": 3998,
+      "sha256": "98bd94f2609387170acba5d3faa38ef4ac27b55b42e756cb0b44cc3fcdd4689b"
     },
     {
       "path": "core/task-quality.mjs",
@@ -1140,12 +1145,12 @@
     {
       "path": "package-lock.json",
       "bytes": 497652,
-      "sha256": "21bb9c2845456e998312ae52c1128d9c511aa416094a671ee9dafbac34b6482c"
+      "sha256": "ae55b41e8b2a93356efca1005b7bab78e3f1afda13a747c761fcdb3a7b111144"
     },
     {
       "path": "package.json",
       "bytes": 3509,
-      "sha256": "621fef21bb5406efb3776854e702c0b446e0c3d825db1e9f59cea6ebdfece8e9"
+      "sha256": "4175f5740d7a83b77ffd8441fd74b95b21be42fab855e61561d0b16a833a45f6"
     },
     {
       "path": "PLUGIN-COMPATIBILITY.md",
@@ -13054,8 +13059,8 @@
     },
     {
       "path": "scripts/export-client.mjs",
-      "bytes": 14939,
-      "sha256": "21606fbbd02e9747531a3b6873787e35ff5a6f5eef865f5f167953899923414f"
+      "bytes": 14971,
+      "sha256": "6e93c6af26889ecdbab2b4a173cc6b8fef597232927922a1a2065969b8e893b5"
     },
     {
       "path": "scripts/genoffice-compat.patch",
@@ -13301,6 +13306,11 @@
       "path": "test/computer-use.test.mjs",
       "bytes": 6927,
       "sha256": "c0ee06615a8fcdfb9583deedbddd49c8e66a4902625ad4ee286ec9c54eb07309"
+    },
+    {
+      "path": "test/context-budget.test.mjs",
+      "bytes": 7049,
+      "sha256": "0d50fdc7e3f95242e45a57c587d64df14f8eeb6ef8035529926194fc6c1956bf"
     },
     {
       "path": "test/conversation-avatar.test.mjs",
@@ -13624,8 +13634,8 @@
     },
     {
       "path": "test/run-control.test.mjs",
-      "bytes": 48280,
-      "sha256": "410750ac6015b16395a7c6ebac4dabde29dcdf7bd3b26086e7ce46521c94bd91"
+      "bytes": 60071,
+      "sha256": "7cb172d54396c2ef4fc606520885a67f2dbe4d3617d7c4e30cd5965a494f6eb9"
     },
     {
       "path": "test/sandbox-http.test.mjs",
@@ -13754,8 +13764,8 @@
     },
     {
       "path": "test/task-continuity.test.mjs",
-      "bytes": 12195,
-      "sha256": "51533b70ac381add37478df5b3e4a8cb9324a433a6bf4dd232a610f08d84ffcb"
+      "bytes": 13746,
+      "sha256": "4de509274b53a1e9a2002888ccbf5184951d78c2e62e0d5cd33e50a001c64b5f"
     },
     {
       "path": "test/task-quality-http.test.mjs",

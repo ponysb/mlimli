@@ -9,6 +9,8 @@ import { accountServerUrl, accountToken, listManagedModels, refreshAccount, sett
 import { nativeAttachment } from './attachment-types.mjs';
 import { modelProfiles } from './model-profiles.mjs';
 import { applyReasoning, normalizeReasoningSettings, reasoningOptions, extractionReasoningSettings } from './reasoning.mjs';
+import { abortable, operationDeadline } from './operation-deadline.mjs';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const MANAGED_PROVIDER_ID = 'mli-managed';
 let catalogRefreshedAt = 0;
@@ -425,7 +427,7 @@ function retryableStatus(status, protocol) {
   if ([408, 409, 425, 429, 500, 502, 503, 504].includes(status)) return true;
   return protocol === 'anthropic' && status === 529;
 }
-function waitForRetry(ms, signal) { return new Promise((resolve, reject) => { const timer = setTimeout(resolve, ms); signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason || new Error('aborted')); }, { once: true }); }); }
+function waitForRetry(ms, signal) { return sleep(ms, undefined, { signal }); }
 
 function responseMetadata(response) {
   if (!response) return {};
@@ -437,7 +439,29 @@ function responseMetadata(response) {
   return { httpStatus: response.status, headers };
 }
 
-export async function* chat({ messages, system, runtimeContext, tools = [], signal, sessionId, step, reasoningPurpose, maxOutputTokens = getRunContext()?.config?.agent?.runControl?.maxOutputTokens, modelSelection = getRunContext()?.modelSelection } = {}) {
+export async function* chat({ signal, timeoutMs = getRunContext()?.config?.agent?.modelIdleTimeoutMs, ...options } = {}) {
+  const interval = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Math.min(2147483647, Number(timeoutMs)) : 180000;
+  const deadline = operationDeadline(signal, interval, '等待模型响应超时');
+  let terminal = false;
+  try {
+    for await (const event of chatRequest({ ...options, signal: deadline.signal })) {
+      // OpenAI-compatible streams can send usage after finish_reason. Give
+      // those frames a short grace period without waiting indefinitely for EOF.
+      if (!terminal) {
+        terminal = event.type === 'done';
+        deadline.reset(terminal ? Math.min(interval, 2000) : interval);
+      }
+      yield event;
+    }
+  } catch (err) {
+    if (!signal?.aborted && deadline.signal.reason?.code === 'OPERATION_TIMEOUT') {
+      if (!terminal) yield { type: 'error', code: 'MODEL_IDLE_TIMEOUT', message: deadline.signal.reason.message, details: { stage: 'model_stream', code: 'MODEL_IDLE_TIMEOUT' } };
+    } else throw err;
+  } finally { deadline.dispose(); }
+}
+
+async function* chatRequest({ messages, system, runtimeContext, tools = [], signal, sessionId, step, reasoningPurpose, maxOutputTokens = getRunContext()?.config?.agent?.runControl?.maxOutputTokens, modelSelection = getRunContext()?.modelSelection }) {
+  signal.throwIfAborted();
   const { provider, model } = modelSelection || activePair();
   if (!provider || !model) { yield { type: 'error', message: '请先添加服务商和模型' }; return; }
   const enriched = modelProfiles.enrich(model);
@@ -458,19 +482,21 @@ export async function* chat({ messages, system, runtimeContext, tools = [], sign
     const billed = headerMagicValue == null ? billedFromStream : Number(headerMagicValue);
     if (provider.id === MANAGED_PROVIDER_ID && Number.isFinite(billed)) row.metrics.cost = billed;
     row.billing = provider.id === MANAGED_PROVIDER_ID ? { status: row.metrics.error ? 'failed' : 'server_settled', magicValue: Number.isFinite(billed) ? billed : 0 } : row.metrics.error || row.metrics.estimatedTokens ? { status: 'not_billable', magicValue: 0, reason: row.metrics.error ? 'request_failed' : 'estimated_usage' } : await settleApiUsage(row);
-    if (provider.id === MANAGED_PROVIDER_ID && !row.metrics.error) await refreshAccount().catch(() => {});
     appendApiLog(row);
+    if (provider.id === MANAGED_PROVIDER_ID && !row.metrics.error && !signal.aborted) {
+      await abortable(signal, refreshAccount).catch(() => {});
+    }
   };
   if (provider.protocol === 'mock') { try { for await (const e of mockStream(toOpenAI(messages), openAITools(tools))) { collect(e); yield e; } } finally { await finish(); } return; }
   const key = resolvedKey(provider);
-  if (!key && !provider.baseUrl.includes('127.0.0.1') && !provider.baseUrl.includes('localhost')) { const e = { type: 'error', message: `服务商“${provider.name}”未配置 API Key` }; collect(e); yield e; await finish({ error: e.message }); return; }
+  if (!key && !provider.baseUrl.includes('127.0.0.1') && !provider.baseUrl.includes('localhost')) { const e = { type: 'error', message: `服务商“${provider.name}”未配置 API Key` }; collect(e); await finish({ error: e.message }); yield e; return; }
   const maxAttempts = process.env.MLI_CLOUD_MODE === '1' ? 1 : 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      res = await modelFetch(provider, request.url, { method: 'POST', headers: authHeaders(provider, key, sessionId), body: JSON.stringify(request.body), signal });
+      res = await abortable(signal, () => modelFetch(provider, request.url, { method: 'POST', headers: authHeaders(provider, key, sessionId), body: JSON.stringify(request.body), signal }));
       if (!retryableStatus(res.status, provider.protocol) || attempt === maxAttempts) break;
       const delayMs = retryAfter(res, retryDelay(attempt));
-      try { await res.body?.cancel(); } catch { /* 丢弃本次可重试响应 */ }
+      try { await abortable(signal, () => res.body?.cancel()); } catch { signal.throwIfAborted(); }
       const retry = { type: 'retry', attempt, maxAttempts, delayMs, message: `模型服务返回 HTTP ${res.status}` };
       responseEvents.push(retry); yield retry;
       await waitForRetry(delayMs, signal);
@@ -484,17 +510,17 @@ export async function* chat({ messages, system, runtimeContext, tools = [], sign
         continue;
       }
       const e = { type: 'error', message: `连接模型失败：${details.message}`, details };
-      collect(e); yield e; await finish({ error: e.message, errorDetails: details, attempts: attempt }); return;
+      collect(e); await finish({ error: e.message, errorDetails: details, attempts: attempt }); yield e; return;
     }
   }
   const parser = provider.protocol === 'openai-responses' ? parseResponsesStream : provider.protocol === 'anthropic' ? parseAnthropicStream : provider.protocol === 'gemini' ? parseGeminiStream : parseOpenAIStream;
   let streamError = null;
   try {
-    for await (const rawEvent of parser(res)) {
+    for await (const rawEvent of parser(res, signal)) {
       const e = rawEvent.type === 'error' && !rawEvent.details
         ? { ...rawEvent, details: { stage: 'model_response', name: 'ModelApiError', message: rawEvent.message, provider: provider.name, protocol: provider.protocol, url: request.url, status: res.status } }
         : rawEvent;
-      const overflow = e.type === 'error' ? contextOverflow(e.message) : null;
+      const overflow = e.type === 'error' ? contextOverflow(e.message) || (e.code === 'context_length_exceeded' ? {} : null) : null;
       if (overflow) {
         e.code = 'CONTEXT_LENGTH_EXCEEDED';
         e.details = { ...e.details, contextBudget: { ...budget, ...overflow } };
@@ -506,9 +532,13 @@ export async function* chat({ messages, system, runtimeContext, tools = [], sign
     if (signal?.aborted) throw err;
     const details = { ...connectionDetails(err, provider, request.url, 1), stage: 'model_stream' };
     streamError = `模型响应流中断：${details.message}`;
-    const event = { type: 'error', message: streamError, details };
+    const event = { type: 'error', code: 'MODEL_STREAM_INTERRUPTED', message: streamError, details };
     collect(event); yield event;
-  } finally { await finish({ httpStatus: res.status, ...(streamError || parsedError || !res.ok ? { error: streamError || parsedError || `HTTP ${res.status}` } : {}) }); }
+  } finally {
+    const complete = responseEvents.some(event => event.type === 'done');
+    const error = streamError || parsedError || (!res.ok ? `HTTP ${res.status}` : signal.aborted && !complete ? signal.reason?.message : '');
+    await finish({ httpStatus: res.status, ...(error ? { error } : {}) });
+  }
 }
 
 export async function completeOnce({ messages, signal, sessionId, maxOutputTokens, requireComplete = false, modelSelection = getRunContext()?.modelSelection } = {}) {
@@ -531,8 +561,10 @@ export async function completeOnce({ messages, signal, sessionId, maxOutputToken
     const billed = Number(res?.headers?.get('x-billed-magic-value') ?? res?.headers?.get('x-billed-points'));
     if (provider.id === MANAGED_PROVIDER_ID && Number.isFinite(billed)) row.metrics.cost = billed;
     row.billing = provider.id === MANAGED_PROVIDER_ID ? { status: row.metrics.error ? 'failed' : 'server_settled', magicValue: Number.isFinite(billed) ? billed : 0 } : row.metrics.error || row.metrics.estimatedTokens ? { status: 'not_billable', magicValue: 0, reason: row.metrics.error ? 'request_failed' : 'estimated_usage' } : await settleApiUsage(row);
-    if (provider.id === MANAGED_PROVIDER_ID && !row.metrics.error) await refreshAccount().catch(() => {});
     appendApiLog(row);
+    if (provider.id === MANAGED_PROVIDER_ID && !row.metrics.error && !signal?.aborted) {
+      await abortable(signal, refreshAccount).catch(() => {});
+    }
   };
   const key = resolvedKey(provider);
   let res, raw;
@@ -551,7 +583,7 @@ export async function completeOnce({ messages, signal, sessionId, maxOutputToken
   if (!res.ok) { await save('', null, { error: `LLM API ${res.status}: ${raw.slice(0, 300)}`, metadata: responseMetadata(res) }); const overflow = contextOverflow(raw); throw Object.assign(new Error(`LLM API ${res.status}: ${raw.slice(0, 300)}`), overflow ? { code: 'CONTEXT_LENGTH_EXCEEDED', contextBudget: { ...budget, ...overflow } } : {}); }
   let json; try { json = JSON.parse(raw); } catch { throw new Error('模型响应不是 JSON'); }
   const result = extractNonStream(provider.protocol, json);
-  const incomplete = json.status === 'incomplete' || json.stop_reason === 'max_tokens' || json.choices?.[0]?.finish_reason === 'length';
+  const incomplete = ['incomplete', 'failed', 'cancelled'].includes(json.status) || json.stop_reason === 'max_tokens' || json.choices?.[0]?.finish_reason === 'length' || json.candidates?.[0]?.finishReason === 'MAX_TOKENS';
   await save(result.text, result.usage, { raw: json, metadata: { ...responseMetadata(res), id: json.id, model: json.model, status: json.status }, ...(requireComplete && incomplete ? { error: '摘要响应不完整' } : {}) });
   if (requireComplete && incomplete) throw new Error('摘要响应不完整');
   return result.text;

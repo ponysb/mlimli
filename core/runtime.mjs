@@ -134,7 +134,7 @@ export function prepareTaskResume(session, checkpointId) {
 }
 
 async function runBoundSequence(session, text, attachments, options) {
-  if (activeSequences.has(session.id)) return;
+  if (activeSequences.has(session.id) || isRunning(session.id)) return;
   const admission = getRunContext();
   for (const [id, running] of runningContexts) {
     if (id !== session.id && samePath(running.executionRoot, admission.executionRoot) && (admission.meetingExclusive || running.meetingExclusive)) {
@@ -147,23 +147,31 @@ async function runBoundSequence(session, text, attachments, options) {
   runningSessions.set(session.id, session);
   runningContexts.set(session.id, getRunContext());
   const initialEntryCount = session.entries().length;
-  emit('session_run_started', { sessionId: session.id });
   try {
+    emit('session_run_started', { sessionId: session.id });
     if (getRunContext()?.externalAgentId) await runExternalAgent(session, text);
     else await runTurn(session, text, attachments, options);
     while (session.queued().length) {
       if (session.chain().findLast(entry => entry.type === 'turn_end')?.reason !== 'done') break;
       const next = session.queued()[0];
       await runTurn(session, next.text, [], { queuedId: next.queueId, savedAttachments: next.attachments });
+      if (session.queued().some(item => item.queueId === next.queueId)) break;
     }
   } catch (error) {
     agentManager.stop(session.id, getRunContext()?.sessionStorageRoot);
     throw error;
   } finally {
-    while (agentManager.pending(session).length) await agentManager.wait(session, { timeoutMs: 30000, ignoreBlocked: true });
-    activeSequences.delete(session.id);
-    runningSessions.delete(session.id);
-    runningContexts.delete(session.id);
+    try {
+      const pending = agentManager.pending(session);
+      if (pending.length) {
+        const state = await agentManager.wait(session, { taskIds: pending.map(task => task.taskId), timeoutMs: 30000, ignoreBlocked: true, ignoreDeliveries: true }, AbortSignal.timeout(30000));
+        if (!state.complete) emit('status', { sessionId: session.id, text: '部分子 Agent 仍在清理，当前会话已结束等待。' });
+      }
+    } finally {
+      activeSequences.delete(session.id);
+      runningSessions.delete(session.id);
+      runningContexts.delete(session.id);
+    }
     const summary = session.entries().slice(initialEntryCount).findLast((entry) => entry.type === 'task_summary');
     if (!getRunContext()?.taskId && !agentManager.suspending) agentManager.completeMission(session, summary?.reason || 'error');
     emit('session_run_finished', { sessionId: session.id, reason: summary?.reason || 'error', summary });

@@ -22,6 +22,7 @@ export function estimateValueTokens(value) {
   if (typeof value !== 'object') return estimateTextTokens(String(value));
   if (value[cachedMediaTokens] != null) return value[cachedMediaTokens];
   if (['image', 'image_url', 'input_image'].includes(value.type)) return IMAGE_TOKENS;
+  if (typeof value.inlineData?.mimeType === 'string' && value.inlineData.mimeType.startsWith('image/')) return IMAGE_TOKENS;
   return 2 + Object.entries(value).reduce((sum, [key, item]) => sum + estimateTextTokens(key) + estimateValueTokens(item) + 2, 0);
 }
 
@@ -32,9 +33,9 @@ export function estimateMessagesTokens(messages = []) {
 
 export function requestBudget(body, { contextWindow = 128000 } = {}) {
   const window = Number.isFinite(Number(contextWindow)) && Number(contextWindow) > 0 ? Math.floor(Number(contextWindow)) : 128000;
-  const outputTokens = Math.max(128, Number(body.max_output_tokens || body.max_completion_tokens || body.max_tokens) || DEFAULT_OUTPUT_TOKENS);
+  const outputTokens = Math.max(128, Number(body.max_output_tokens || body.max_completion_tokens || body.max_tokens || body.generationConfig?.maxOutputTokens) || DEFAULT_OUTPUT_TOKENS);
   const safetyTokens = Math.max(256, Math.ceil(window * 0.05));
-  const inputTokens = estimateValueTokens({ messages: body.messages, input: body.input, system: body.system, instructions: body.instructions, tools: body.tools });
+  const inputTokens = estimateValueTokens({ messages: body.messages, input: body.input, contents: body.contents, system: body.system, instructions: body.instructions, systemInstruction: body.systemInstruction, tools: body.tools });
   const inputLimit = Math.max(0, window - outputTokens - safetyTokens);
   return { contextWindow: window, inputTokens, outputTokens, safetyTokens, inputLimit, fits: inputTokens <= inputLimit };
 }

@@ -75,18 +75,22 @@ test('摘要辅助请求联合预算覆盖巨大工具参数，近期归档优�
   assert.equal(session.snapshot(8000).context.blocked, true, '上下文受阻仍能加载界面并调整模型');
 });
 
-test('损坏、截断、并发追加和用户停止时不能发布失真的压缩条目', async t => {
+test('损坏摘要降级到原文摘录，且并发追加和停止时不更新压缩检查点', async t => {
   const { session } = fixture(t); oldEvidence(session);
   const attempts = [];
-  await assert.rejects(maybeCompact(session, {}, { force: true, complete: async () => { attempts.push(1); return '全部成功'; } }), { code: 'CONTEXT_COMPACTION_FAILED' });
-  assert.equal(attempts.length, 2);
-  assert.equal(session.entries().filter(row => row.type === 'compaction').length, 0);
+  const result = await maybeCompact(session, {}, { force: true, complete: async () => { attempts.push(1); return '全部成功'; } });
+  assert.equal(attempts.length, 1);
+  assert.equal(result.fallback, true);
+  assert.match(result.summary, /原文摘录/);
+  assert.doesNotMatch(result.summary, /全部成功/);
+  const count = session.entries().filter(row => row.type === 'compaction').length;
+  oldEvidence(session, 8);
   const stale = await maybeCompact(session, {}, { force: true, complete: async () => { message(session, { role: 'user', content: '并发追加的最新要求' }); return summary; } });
   assert.equal(stale.stale, true);
-  assert.equal(session.entries().filter(row => row.type === 'compaction').length, 0);
+  assert.equal(session.entries().filter(row => row.type === 'compaction').length, count);
   const controller = new AbortController();
   await assert.rejects(maybeCompact(session, {}, { force: true, signal: controller.signal, complete: async () => { controller.abort(); return summary; } }));
-  assert.equal(session.entries().filter(row => row.type === 'compaction').length, 0);
+  assert.equal(session.entries().filter(row => row.type === 'compaction').length, count);
 });
 
 test('旧压缩会话兼容，无任务 ID 的旧多轮目标只保护近期用户消息', async t => {
@@ -97,6 +101,26 @@ test('旧压缩会话兼容，无任务 ID 的旧多轮目标只保护近期用�
   session.append({ type: 'compaction', summary: '旧格式摘要' });
   session.append({ type: 'message', role: 'user', content: '新问题' });
   assert.deepEqual(session.messages().map(row => row.content), ['[以下是之前对话的压缩摘要，完整历史已存档]\n\n旧格式摘要', '新问题']);
+});
+
+test('超大失败工具组归档时保留原始纠正、错误摘录和长输出引用', async t => {
+  const { session } = fixture(t);
+  message(session, { role: 'user', content: '写作项目必须保留原始结构' });
+  session.append({ type: 'turn_start', turnId: 'task' });
+  message(session, { role: 'user', content: '用户纠正：第六章保留原样' });
+  message(session, { role: 'assistant', toolCalls: [
+    { id: 'large', name: 'write_file', args: { path: 'chapter.txt', content: '旧正文'.repeat(15000) } },
+    { id: 'read', name: 'read_file', args: { path: 'chapter.txt' } },
+  ] });
+  const outputId = 'abc123';
+  message(session, { role: 'tool', toolCallId: 'large', content: '保存失败，原文件仍需核对', status: 'error', output: { outputId } });
+  message(session, { role: 'tool', toolCallId: 'read', content: '真实读取', status: 'ok' });
+  const result = await maybeCompact(session, { contextWindow: 8000 }, { force: true, complete: async () => '' });
+  assert.equal(result.fallback, true);
+  assert.match(result.summary, /保存失败/);
+  assert.ok(result.summary.includes(outputId));
+  assert.deepEqual(session.messages().slice(1).map(row => row.content), ['写作项目必须保留原始结构', '用户纠正：第六章保留原样']);
+  assert.ok(session.entries().find(row => row.toolCalls?.[0]?.id === 'large').toolCalls[0].args.content.length > 40000);
 });
 
 test('产物真实变化可以继续超过三次修复，源码及测试变化纳入进展', t => {

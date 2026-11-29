@@ -31,7 +31,11 @@
   "activeModelId": "demo-model",
   "agent": {
     "compactAtPercent": 75,
+    "compactionTimeoutMs": 30000,
+    "modelIdleTimeoutMs": 180000,
     "toolTimeoutMs": 60000,
+    "toolHookTimeoutMs": 10000,
+    "toolMediaTimeoutMs": 30000,
     "maxSteps": null,
     "maxDurationMs": null,
     "runControl": {

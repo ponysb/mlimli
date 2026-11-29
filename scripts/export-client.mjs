@@ -47,7 +47,7 @@ export const CLIENT_FILES = [
   'test/browser-recording.test.mjs', 'test/channels.test.mjs', 'test/composer-capabilities.test.mjs',
   'test/delivery-evidence.test.mjs', 'test/fixtures/document-evidence.mjs', 'test/dictation-draft.test.mjs', 'test/dictation-microphone.test.mjs',
   'test/meeting-mini.test.mjs', 'test/meeting-workspace.test.mjs', 'test/memory-http.test.mjs', 'test/memory.test.mjs', 'test/user-profiles.test.mjs',
-  'test/run-control.test.mjs', 'test/sandbox-setup.test.mjs', 'test/scheduler.test.mjs',
+  'test/run-control.test.mjs', 'test/context-budget.test.mjs', 'test/sandbox-setup.test.mjs', 'test/scheduler.test.mjs',
   'test/session-deletion.test.mjs', 'test/session-pagination.test.mjs', 'test/speech-worker-cache.test.mjs',
   'test/subagents-http.test.mjs', 'test/subagents.test.mjs', 'test/task-continuity.test.mjs',
   'test/task-quality-http.test.mjs', 'test/task-quality.test.mjs', 'test/task-recovery-http.test.mjs',
